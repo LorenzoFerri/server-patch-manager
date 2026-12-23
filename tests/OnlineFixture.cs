@@ -69,19 +69,23 @@ internal static class OnlineFixture
         }
     }
 
-    public static void Run(string variant, bool desktop, bool currentOnly)
+    public static void Run(string variant, string mode)
     {
+        bool upgradeExisting = mode == "--desktop-upgrade-existing";
+        bool desktop = upgradeExisting || mode == "--desktop-install";
+        bool currentOnly = mode == "--online-current";
         AssertDisposable(desktop);
+        if (upgradeExisting)
+            Check.Equal("spm.googlechrome.x64.msi", variant, "Only the lab image's Chrome installation may be upgraded");
         AppSession.ConfigureTransport();
         var item = Products.Catalog().Single(app => app.PackageId == variant);
         var store = new FileStore(StoreDirectory.OpenMachine());
         Check.True(!store.History().Any(), "The machine already has maintenance history.");
         var inventory = new WindowsInventory();
-        using var online = currentOnly ? new OnlineUpdates(inventory, store.Root) :
+        using var online = currentOnly || upgradeExisting ? new OnlineUpdates(inventory, store.Root) :
             new OnlineUpdates(inventory, store.Root, SelectFirstInstall);
         using var session = new AppSession(store, inventory, online);
         var service = session.Service;
-        ApplicationCatalog.RequireAbsent(item, inventory.Read());
         try
         {
             RunCase();
@@ -97,11 +101,25 @@ internal static class OnlineFixture
 
         void RunCase()
         {
+            var installed = inventory.Read();
+            AppInfo baseline = null;
+            if (upgradeExisting)
+            {
+                var matches = installed.Where(a => Products.Conflicts(item, a)).ToArray();
+                Check.True(matches.Length == 1 && matches[0].PackageId == variant && !matches[0].PerUser &&
+                    Versions.Valid(matches[0].Version), "Expected one recognized machine-wide Chrome installation.");
+                baseline = matches[0];
+                Console.WriteLine($"Preinstalled {baseline.Name} · {baseline.Version} · {baseline.Architecture}");
+            }
+            else ApplicationCatalog.RequireAbsent(item, installed);
+
+            string approved = null;
             if (desktop)
             {
-                Check.True(service.InstallableAsync().GetAwaiter().GetResult().Any(a => a.PackageId == variant),
-                    "This variant is unavailable for fresh installation.");
-                DesktopRun.Run(service, variant, () => session.Maintenance.Completion);
+                if (!upgradeExisting)
+                    Check.True(service.InstallableAsync().GetAwaiter().GetResult().Any(a => a.PackageId == variant),
+                        "This variant is unavailable for fresh installation.");
+                approved = DesktopRun.Run(service, variant, () => session.Maintenance.Completion, baseline);
             }
             else
             {
@@ -110,7 +128,9 @@ internal static class OnlineFixture
                 CheckContainerAsync(service, inventory, online, variant, currentOnly).GetAwaiter().GetResult();
             }
             var verified = inventory.Read().Single(a => a.PackageId == variant && !a.PerUser);
-            string result = currentOnly ? "installed current version" : "installed and upgraded to";
+            if (desktop) Check.True(Versions.Same(approved, verified.Version), "The approved update is missing from inventory.");
+            string result = upgradeExisting ? $"upgraded preinstalled {baseline.Version} to" :
+                currentOnly ? "installed current version" : "installed and upgraded to";
             Console.WriteLine($"PASS Online {variant} · {result} {verified.Version}");
         }
     }

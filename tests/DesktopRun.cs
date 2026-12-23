@@ -40,7 +40,7 @@ internal static class DesktopRun
     [DllImport("user32.dll")] private static extern IntPtr GetActiveWindow();
     [DllImport("user32.dll")] private static extern bool PostMessage(IntPtr hwnd, uint message, IntPtr w, IntPtr l);
 
-    internal static void Run(IConsoleService service, string variantId, Func<Task> completed)
+    internal static string Run(IConsoleService service, string variantId, Func<Task> completed, AppInfo baseline)
     {
         Check.True(Thread.CurrentThread.GetApartmentState() == ApartmentState.STA, "Desktop test requires STA.");
         Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
@@ -56,7 +56,8 @@ internal static class DesktopRun
         var progress = Children(form).OfType<ProgressBar>().Single(p => p.Dock == DockStyle.Right);
         Exception failure = null;
         string expectedLine = null;
-        bool accepted = false, finished = false;
+        bool accepted = false;
+        string verifiedTarget = null;
 
         void OnModal(object sender, EventArgs e)
         {
@@ -153,9 +154,8 @@ internal static class DesktopRun
                 "Persisted outcome differs from the approved application change.");
         }
 
-        async Task Exercise()
+        async Task<string> FirstInstall()
         {
-            await Command(form.Show, initial: true);
             Click(form, "Applicazioni");
             await Command(() => Click(form, "Installa applicazione…"));
             var choices = Visible<ComboBox>(form).Single(c => c.AccessibleName == "Applicazione da installare");
@@ -168,18 +168,29 @@ internal static class DesktopRun
             Check.True(fields.Length == 4 && fields[0] == "Nuova installazione" && fields[1] == product.Name &&
                 Versions.Valid(fields[2]) && fields[3] == product.Architecture, "Unexpected new installation summary.");
             await Submit("", fields[2], product.Advanced);
+            return fields[2];
+        }
 
+        async Task<string> Exercise()
+        {
+            await Command(form.Show, initial: true);
+            string installed = baseline == null ? await FirstInstall() : baseline.Version;
             Click(form, "Applicazioni");
             await Command(() => Click(form, "Cerca online"));
             var grid = Visible<DataGridView>(form).Single();
             var row = grid.Rows.Cast<DataGridViewRow>().Single(r => (r.Tag as AppRow)?.App.PackageId == variantId);
             var item = (AppRow)row.Tag;
             Check.True(!row.Cells[0].ReadOnly && !item.LookupFailed && item.Offer?.IsInstall == false &&
-                item.Offer.Target.Id == variantId && Versions.Same(item.App.Version, fields[2]) &&
-                Versions.Compare(item.Offer.Target.Version, item.App.Version) > 0, "Expected a newer publisher release.");
+                item.Offer.Target.Id == variantId && Versions.Same(item.App.Version, installed) &&
+                (baseline == null || item.App.Key == baseline.Key) &&
+                Versions.Compare(item.Offer.Target.Version, item.App.Version) > 0,
+                $"Expected a newer WinGet offer for {variantId} {installed}. {item.Status}");
+            var target = item.Offer.Target.Version;
+            if (baseline != null) Console.WriteLine($"WinGet {variantId} · {installed} -> {target}");
             row.Cells[0].Value = true;
             Click(form, "Rivedi piano");
-            await Submit(item.App.Version, item.Offer.Target.Version, item.App.Advanced);
+            await Submit(item.App.Version, target, item.App.Advanced);
+            return target;
         }
 
         Application.EnterThreadModal += OnModal;
@@ -187,7 +198,7 @@ internal static class DesktopRun
         {
             host.BeginInvoke(new Action(async () =>
             {
-                try { await Exercise(); finished = true; }
+                try { verifiedTarget = await Exercise(); }
                 catch (Exception error) { failure = error; }
                 finally { context.ExitThread(); }
             }));
@@ -195,6 +206,7 @@ internal static class DesktopRun
         }
         finally { Application.EnterThreadModal -= OnModal; }
         if (failure != null) throw failure;
-        Check.True(finished, "Desktop message loop ended before verification.");
+        Check.True(Versions.Valid(verifiedTarget), "Desktop message loop ended before verification.");
+        return verifiedTarget;
     }
 }

@@ -1,0 +1,28 @@
+name: WinForms preinstalled Chrome upgrade
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  upgrade:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6.1.0
+        with:
+          dotnet-version: 8.0.x
+      - run: dotnet build tests/ServerPatch.Tests.csproj -c Release
+      - name: Discover, approve and verify a newer Chrome through WinForms
+        env:
+          SPM_DISPOSABLE_DESKTOP: ${{ runner.environment }}
+        shell: pwsh
+        run: |
+          & .\tests\bin\Release\net462\ServerPatch.Tests.exe --desktop-upgrade-existing spm.googlechrome.x64.msi
+          if ($LASTEXITCODE -ne 0) { throw 'Upgrade from the preinstalled version of Chrome was not verified.' }
