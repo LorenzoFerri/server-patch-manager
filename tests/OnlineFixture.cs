@@ -94,8 +94,16 @@ internal static class OnlineFixture
         {
             // Report only the relevant registrations from these disposable machines.
             foreach (var app in inventory.Read().Where(a => Products.Conflicts(item, a) ||
-                item.ProductId.StartsWith("reader-") && a.Name.StartsWith("Adobe Acrobat")))
+                item.ProductId.StartsWith("reader-") && a.Name.StartsWith("Adobe Acrobat") ||
+                item.ProductId == "winrar" && (a.Name.StartsWith("WinRAR", StringComparison.OrdinalIgnoreCase) ||
+                    a.Key.EndsWith(":WinRAR archiver", StringComparison.OrdinalIgnoreCase))))
                 Console.WriteLine($"Inventory {app.Name} · {app.Publisher} · {app.Version} · {app.Architecture} · {app.Installer} · {app.PackageId} · {app.Note}");
+            if (item.ProductId == "winrar")
+            {
+                using var rar = Registry.LocalMachine.OpenSubKey(
+                    @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\WinRAR archiver");
+                Console.WriteLine($"WinRAR HKLM entry {rar != null}, icon {rar?.GetValue("DisplayIcon")}, folder {rar?.GetValue("InstallLocation")}");
+            }
             throw;
         }
 
