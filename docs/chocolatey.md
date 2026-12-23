@@ -4,9 +4,13 @@ Prepare packages on a technician PC. The server upgrades existing machine instal
 
 ## Set up both machines
 
-Install [Chocolatey CLI 2.x](https://docs.chocolatey.org/en-us/choco/setup/) machine-wide on [supported Windows with Windows PowerShell 5.1](https://docs.chocolatey.org/en-us/chocolatey-products-dependencies-and-support-lifecycle/). Chocolatey requires **.NET Framework 4.8**, even though the manager targets 4.6.2. Check that the machine variable `ChocolateyInstall` points to a protected local directory containing `bin\choco.exe`. Run the manager elevated. Scheduled jobs run as SYSTEM.
+Use a technician PC with machine-wide [Chocolatey CLI 2.x](https://docs.chocolatey.org/en-us/choco/setup/). The [single setup](setup.md) includes CLI 2.8.0 for eligible servers. Its [published technical minimum](https://github.com/chocolatey/choco/blob/2.8.0/README.md#L86-L91) is .NET Framework 4.8 and Windows PowerShell 2.0. **Use Windows PowerShell 5.1 where compatible** and check the [current support policy](https://docs.chocolatey.org/en-us/chocolatey-products-dependencies-and-support-lifecycle/). A CLI minimum gives no assurance that a package script, installer or online source works on an old system. Setup leaves Windows Management Framework unchanged.
 
-Use x64 Windows. Maintenance requires non-clustered Windows Server 2016, 2019, 2022 or 2025 with the desktop interface. Reserve at least 10 GiB on the system drive plus room for staging and installation.
+- **Server 2008 SP2** can run Windows-only plans with the revised .NET Framework 4.6.2. It cannot run Chocolatey CLI 2.x.
+- **Server 2008 R2 SP1 through 2025** are application maintenance targets on full, non-clustered x64 installations. Review the [lab matrix](windows-lab.md) before testing older releases.
+- If Chocolatey is missing, incompatible or incorrectly registered, remove applications from the maintenance plan. Windows Update can proceed independently after its own checks pass.
+
+Check that the machine variable `ChocolateyInstall` points to a protected local directory containing `bin\choco.exe`. Run the manager elevated. Scheduled jobs run as SYSTEM. Reserve at least 10 GiB on the system drive plus room for staging and installation.
 
 ## Choose the package IDs
 

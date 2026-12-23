@@ -18,6 +18,9 @@ internal static class WindowsSmoke
             "Read the native server identity under the Windows runner account");
         Check.True(snapshot.RunningServices.Count > 0 && snapshot.Zone.Length > 0 && snapshot.FreeBytes > 0,
             "Read service names, zone and system volume");
+        Console.WriteLine($"Restart checks: interactive {snapshot.ActiveSessions}, disconnected RDP {snapshot.DisconnectedRdp}, SMB files {snapshot.OpenFiles}");
+        Check.True(snapshot.ActiveSessions >= 0 && snapshot.DisconnectedRdp >= 0 && snapshot.OpenFiles >= 0,
+            "Read native WTS sessions and open SMB files on the Windows runner. " + string.Join(" ", snapshot.Notes));
         var inventory = new WindowsInventory().Read();
         Check.True(inventory.Any(i => !i.PerUser), "Read native uninstall registry views");
         var history = new WindowsUpdates().History();

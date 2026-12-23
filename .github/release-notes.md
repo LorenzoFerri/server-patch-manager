@@ -1,11 +1,10 @@
-## Windows desktop preview
+## Server Patch Manager 0.2.0-preview.1
 
-Download **ServerPatchManager-…-Setup.exe**. Open it once and approve the Windows elevation prompt. The setup includes Chocolatey CLI 2.8.0 and .NET Framework 4.8 for modern machines. It reuses a working Chocolatey 2.x installation.
+Open **`ServerPatchManager-0.2.0-preview.1-Setup.exe`** as an administrator. One offline installer targets full, non-clustered Windows Server installations from 2008 SP2 to 2025. Review the [setup guide](https://github.com/LorenzoFerri/server-patch-manager/blob/v0.2.0-preview.1/docs/setup.md) before upgrading.
 
-- **Server 2016, 2019, 2022, 2025**. Use the graphical application on a non-clustered x64 Desktop Experience server. An older .NET installation can require a manual reboot and a second launch of setup.
-- **Server 2008 R2 SP1, 2012 and 2012 R2**. Setup selects the read-only inventory tool. It skips Chocolatey and framework installation.
-- **Server 2008 SP2**. Use **ServerPatchLegacyAudit-…exe** directly. This is the same read-only tool without the modern installer.
+- **Server 2008 SP2 x86 or x64** targets Windows Update only. Check SHA-2 servicing prerequisites first. Setup includes the revised .NET Framework 4.6.2 installer.
+- **Server 2008 R2 SP1, 2012, 2012 R2, 2016, 2019, 2022 and 2025 x64** can also use application upgrades when prerequisites pass. Setup includes .NET Framework 4.8 and Chocolatey CLI 2.8.0. Missing Chocolatey leaves Windows-only plans available.
+- Setup never installs Windows Management Framework or restarts the server. If a prerequisite requests a restart, restart manually during a safe window and reopen setup.
+- **`ServerPatchLegacyAudit-0.2.0-preview.1.exe`** remains an optional, portable read-only inventory tool.
 
-This unsigned preview is for a disposable lab. Real pre-2022 systems, production update services, third-party installations and automatic restarts have not been validated end to end. A successful inventory does not imply patch coverage. The public build contains no customer-specific application packages.
-
-Check the executable against **SHA256SUMS** and obtain a trusted signed build for managed deployment. See the repository for setup instructions and the Windows lab checklist.
+**Unsigned lab preview.** Check the executable against **SHA256SUMS** and use a disposable VM. Older OS profiles are simulated. Windows CI targets Server 2022 and 2025. No real pre-2022 machines, live patch installations or maintenance reboots have been validated end to end. See the [lab matrix](https://github.com/LorenzoFerri/server-patch-manager/blob/v0.2.0-preview.1/docs/windows-lab.md).
