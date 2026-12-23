@@ -1,6 +1,11 @@
 name: Application install and upgrade lab
 on:
   workflow_dispatch:
+    inputs:
+      variants:
+        description: Comma-separated IDs from ApplicationMatrix.txt. Leave blank for the full list.
+        type: string
+        required: false
 permissions:
   contents: read
 jobs:
@@ -23,7 +28,15 @@ jobs:
         env:
           SPM_RUNNER: ${{ runner.environment }}
           SERVER: ${{ matrix.server }}
+          VARIANTS: ${{ inputs.variants }}
         shell: pwsh
         run: |
           $cases = Get-Content .\tests\ApplicationMatrix.txt
+          if ($env:VARIANTS) {
+            $selected = @($env:VARIANTS.Split(',') | ForEach-Object { $_.Trim() } | Select-Object -Unique)
+            foreach ($id in $selected) {
+              if ($cases -cnotcontains $id) { throw 'The requested variant is outside the test matrix.' }
+            }
+            $cases = $selected
+          }
           & .\tests\OnlineFixture.ps1 -Variants $cases -Server $env:SERVER

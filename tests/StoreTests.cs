@@ -164,6 +164,11 @@ internal static class StoreTests
             Before = new AppInfo { Name = "Example", ProductId = "7zip", Version = "1.0", Architecture = "x64" },
             Target = new PackageInfo { Id = "spm.7zip.x64.exe", Version = "2.0" }
         });
+        job.Apps.Add(new AppChange
+        {
+            IsInstall = true, Before = new AppInfo { Name = "WinMerge", ProductId = "winmerge", Architecture = "x64" },
+            Target = new PackageInfo { Id = "spm.winmerge.x64.exe", Version = "2.16.60" }
+        });
         string html = reports.Write(job);
         string document = File.ReadAllText(html);
         Check.True(document.Contains("lang=\"it\"") && document.Contains("Fixture / Completata")
@@ -171,6 +176,8 @@ internal static class StoreTests
             "Italian report labels independent of process culture");
         Check.True(System.Net.WebUtility.HtmlDecode(document).Contains("Example 1.0 → 2.0 · x64 · spm.7zip.x64.exe"),
             "Display application versions and architecture");
+        Check.True(System.Net.WebUtility.HtmlDecode(document).Contains("WinMerge Nuova installazione · 2.16.60"),
+            "Distinguish new installations from updates in the report");
         Check.True(document.Contains("&lt;script&gt;") && !document.Contains("<script>"), "Escape report fields");
         Check.True(File.ReadAllText(Path.ChangeExtension(html, ".txt")).Contains(job.Status),
             "Preserve literal text in plain report");
@@ -201,6 +208,7 @@ internal static class StoreTests
             string reduced = reader.ReadToEnd();
             Check.True(reduced.Contains("Stato Completata") && reduced.Contains("Operazione riuscita No"),
                 "Italian diagnostic output uses readable phase and Boolean labels");
+            Check.True(reduced.Contains("winmerge Nuova installazione · 2.16.60"), "New installation in reduced report");
             Check.True(reduced.Contains("80240016") && !reduced.Contains(job.Host) &&
                 !reduced.Contains(job.Log[0]) && !reduced.Contains("Package"), "Reduced diagnostics omit identifying fields");
         }

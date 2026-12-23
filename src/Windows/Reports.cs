@@ -70,8 +70,9 @@ public sealed class Reports : IReports
         log.WriteLine($"Applicazioni {job.Apps.Count} / Aggiornamenti Windows {job.Updates.Count} / Avvisi {job.Warnings.Count}");
         var products = new HashSet<string>(Products.Catalog().Select(item => item.ProductId), StringComparer.Ordinal);
         foreach (var app in job.Apps)
-            if (products.Contains(app.Before.ProductId) && Versions.Valid(app.Before.Version) && Versions.Valid(app.Target.Version))
-                log.WriteLine($"{app.Before.ProductId} {app.Before.Version} → {app.Target.Version}");
+            if (products.Contains(app.Before.ProductId) && (app.IsInstall || Versions.Valid(app.Before.Version))
+                && Versions.Valid(app.Target.Version))
+                log.WriteLine($"{app.Before.ProductId} {ChangeVersion(app)}");
         foreach (var result in job.Results)
         {
             string code = result.Code ?? "";
@@ -80,6 +81,10 @@ public sealed class Reports : IReports
                 $"Controllo richiesto {DisplayText.YesNo(result.RequiredReview)} / Codice {code}");
         }
     }
+
+    static string ChangeVersion(AppChange item) => item.IsInstall
+        ? "Nuova installazione · " + item.Target.Version
+        : item.Before.Version + " → " + item.Target.Version;
 
     static string Time(long ticks) => ticks == 0 ? "—" :
         new DateTime(ticks, DateTimeKind.Utc).ToString("u", CultureInfo.InvariantCulture);
@@ -141,7 +146,7 @@ public sealed class Reports : IReports
             $"{(item.Success ? "Operazione riuscita" : "Operazione non riuscita")} · {item.Name} {item.Version} [{item.Code}] " +
             $"{item.Message}{(item.Restart ? " · Riavvio necessario" : "")}{(item.RequiredReview ? " · Controllo richiesto" : "")}"));
         Section("Applicazioni approvate", job.Apps.Select(item =>
-            $"{item.Before.Name} {item.Before.Version} → {item.Target.Version} · {item.Before.Architecture} · {item.Target.Id}"));
+            $"{item.Before.Name} {ChangeVersion(item)} · {item.Before.Architecture} · {item.Target.Id}"));
         Section("Aggiornamenti Windows selezionati", job.Updates.Select(item =>
             $"{item.Kb} {item.Title} · {item.Id} rev. {item.Revision}"));
         if (job.Backup != null) Section("Verifica del backup", new[] { Time(job.Backup.CheckedUtc) + " · " + job.Backup.Summary });
