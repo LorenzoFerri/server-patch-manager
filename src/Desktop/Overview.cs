@@ -89,10 +89,6 @@ internal sealed class Overview
             new("Installazione in corso", host.Busy), new("Sessioni attive", host.ActiveSessions),
             new("Sessioni RDP disconnesse", host.DisconnectedRdp), new("File SMB aperti", host.OpenFiles),
             new("Servizi in esecuzione", string.Join(", ", host.RunningServices)), new("Condivisioni", string.Join(", ", host.Shares)),
-            new("Chocolatey (facoltativo)", string.IsNullOrEmpty(host.ApplicationIssue)
-                ? "Per verificare Chocolatey, scegli «Cerca nell’archivio» in Applicazioni." : host.ApplicationIssue),
-            new("Archivio pacchetti", settings.CachePath.Length == 0 ? "Percorso predefinito del server" : settings.CachePath),
-            new("Origine Chocolatey", settings.OnlineSource.Length == 0 ? "Non configurata" : settings.OnlineSource),
             new("Esclusioni del profilo", string.Join(", ", settings.Exclusions))
         });
         if (host.Role is 4 or 5) rows.AddRange(new Fact[]
@@ -131,8 +127,8 @@ internal sealed class Overview
     {
         string file = Dialogs.JsonFile(window, "Importa profilo");
         if (file == null || !Dialogs.Review(window, "Sostituire il profilo attuale?",
-            $"Controlla i parametri di manutenzione, le associazioni dei pacchetti, gli ID monitorati e le esclusioni in {Path.GetFileName(file)}. " +
-            "Il server conserva l’archivio, l’origine Chocolatey e le regole sulle versioni.",
+            $"Controlla i parametri di manutenzione e le esclusioni in {Path.GetFileName(file)}. " +
+            "Il server conserva le regole sulle versioni.",
             "Importa profilo")) return;
         await window.Service.ImportSettingsAsync(file);
         await Refresh();

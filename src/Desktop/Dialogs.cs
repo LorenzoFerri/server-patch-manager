@@ -45,15 +45,6 @@ internal static class Dialogs
         return form.ShowDialog(owner) == DialogResult.OK;
     }
 
-    public static string Prompt(IWin32Window owner, string title, string label, string value = "")
-    {
-        using var form = Window(owner, title, 670, 205);
-        var input = Ui.Entry(label, 590);
-        input.Text = value;
-        form.Controls.Add(Ui.Layout(Ui.Stack(Ui.Caption(label), input), null, Footer(form, "Continua")));
-        return form.ShowDialog(owner) == DialogResult.OK ? input.Text.Trim() : null;
-    }
-
     public static string Folder(IWin32Window owner, string purpose)
     {
         using var dialog = new FolderBrowserDialog { Description = purpose };
@@ -76,8 +67,6 @@ internal static class Dialogs
         {
             AccessibleName = name, Maximum = int.MaxValue, Minimum = int.MinValue, Value = value, Width = 80
         };
-        var source = Ui.Entry("Origine Chocolatey facoltativa", 565);
-        source.Text = settings.OnlineSource;
         var exclusions = Ui.Entry("Prodotti esclusi", 565);
         exclusions.Text = string.Join(", ", settings.Exclusions);
         var reserve = Number("Spazio minimo da lasciare libero", settings.ReserveGb);
@@ -86,8 +75,7 @@ internal static class Dialogs
         var duration = Number("Durata intervento", settings.WindowMinutes);
         var restart = Number("Minuti dall’inizio al riavvio", settings.RestartAfterMinutes);
         var grace = Number("Tolleranza di avvio", settings.GraceMinutes);
-        var fields = Ui.Stack(Ui.Heading("Pacchetti"),
-            Ui.Caption("Origine HTTPS per il catalogo Chocolatey (facoltativa)"), source,
+        var fields = Ui.Stack(Ui.Heading("Applicazioni"),
             Ui.Caption("ID dei prodotti esclusi, separati da virgole"), exclusions,
             Ui.Heading("Valori predefiniti per gli interventi"),
             Ui.Row(Ui.Caption("Ora di inizio"), hour, Ui.Caption("Minuti"), minute, Ui.Caption("Riserva (GiB)"), reserve),
@@ -95,7 +83,6 @@ internal static class Dialogs
             Ui.Row(Ui.Caption("Ritardo di avvio consentito (min)"), grace));
         form.Controls.Add(Ui.Layout(fields, null, Footer(form, "Salva")));
         if (form.ShowDialog(owner) != DialogResult.OK) return false;
-        settings.OnlineSource = source.Text.Trim();
         settings.Exclusions = exclusions.Text.Split(',').Select(s => s.Trim()).Where(s => s != "").ToList();
         settings.ReserveGb = (int)reserve.Value;
         settings.StartHour = (int)hour.Value;

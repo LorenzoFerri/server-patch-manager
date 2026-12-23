@@ -38,12 +38,8 @@ public static class Safety
         Require(job.LicenseApproved || !job.Updates.Any(p => p.LicenseHash != ""), "Esamina le condizioni di licenza.");
         Require(job.Apps.Select(a => a.Target.Id).Distinct(Id).Count() == job.Apps.Count, "Applicazione selezionata più volte.");
         Require(job.AdvancedApproved || !job.Apps.Any(a => a.Before.Advanced), "Esamina le modifiche avanzate alle applicazioni.");
-        Require(job.AllowAdoption || !job.Apps.Any(a => a.Action == PackageAction.Adopt),
-            "Approva esplicitamente il passaggio delle applicazioni esistenti alla gestione con Chocolatey.");
-        Require(job.AllowMissing || !job.Apps.Any(a => a.AllowMissing), "Manca il pacchetto della versione precedente.");
-        Require(!job.Apps.Any(a => a.Before.LocalOnly) ||
-            !job.Deferred && job.Apps.Count == 1 && job.Updates.Count == 0,
-            "Per ciascun pacchetto locale del produttore serve una sessione di manutenzione immediata separata.");
+        Require(!job.Apps.Any(a => a.Before.LocalOnly),
+            "Una delle applicazioni selezionate non consente aggiornamenti diretti dal produttore.");
     }
 
     public static void CheckHost(Job job, HostSnapshot current, bool restart = false)
@@ -52,11 +48,6 @@ public static class Safety
         Require(current.Issues.Count == 0, "Verifica incompleta. " + string.Join(" ", current.Issues));
         Require(current.Admin && current.Server && ServerCapabilities.MaintenanceBuild(current.Build) &&
             current.Role is >= 2 and <= 5 && !current.Cluster, "La manutenzione è consentita solo sui sistemi Windows Server approvati che non fanno parte di un cluster.");
-        if (!restart && job.Apps.Any(a => a.Action != PackageAction.Online))
-        {
-            Require(ServerCapabilities.CanRunChocolatey(current.Build), ServerCapabilities.FrameworkLimit);
-            Require(string.IsNullOrEmpty(current.ApplicationIssue), current.ApplicationIssue);
-        }
         Require(Id.Equals(job.Host, current.Host) && current.Build == original.Build &&
             current.Role == original.Role && current.HyperV == original.HyperV && current.BootId == original.BootId &&
             current.Source == original.Source && current.Zone == original.Zone, "Sono cambiati il server, il ruolo, l’ultimo avvio, l’origine degli aggiornamenti o il fuso orario.");

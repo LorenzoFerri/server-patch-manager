@@ -21,14 +21,6 @@ public static class DisplayText
         _ => "Stato sconosciuto"
     };
 
-    public static string ActionName(PackageAction value) => value switch
-    {
-        PackageAction.Update => "Aggiornamento con Chocolatey",
-        PackageAction.Adopt => "Passaggio alla gestione con Chocolatey",
-        PackageAction.Online => "Aggiornamento dal produttore",
-        _ => "Operazione sconosciuta"
-    };
-
     public static string Operation(string value) => value switch
     {
         "Install" => "Installazione",

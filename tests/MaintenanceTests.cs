@@ -25,20 +25,19 @@ internal static class MaintenanceTests
             }
         }
 
-        await ImmediateWindows();
-        await ImmediateApp();
-        foreach (int build in new[] { 6002, 6003, 7601, 9200, 9600 })
+        foreach (int build in new[] { 6002, 6003, 7601, 9200, 9600, 14393, 17763, 20348, 26100 })
         {
-            await LegacyWindows(build);
-            await LegacyApplications(build);
+            await WindowsMaintenance(build);
             await OnlineMaintenance(build, scheduled: true);
         }
         await OnlineMaintenance(6002, scheduled: false);
         await OnlineMaintenance(20348, scheduled: false);
+        await ImmediateApp();
+        await BlockedApplications();
         await OnlineApproval();
         await OnlineInstallationGuards();
         await InspectOnly();
-        await ChangedFeed();
+        await ChangedPolicy();
         await MixedRestart();
         await ModifiedPreview();
         await ReportFailure();
@@ -54,12 +53,10 @@ internal static class MaintenanceTests
         await FailedVerification();
     }
 
-    private const string MissingChocolatey = "Chocolatey CLI is unavailable.";
-
-    private static async Task LegacyWindows(int build)
+    private static async Task WindowsMaintenance(int build)
     {
-        await ImmediateWindows(build, MissingChocolatey);
-        using (var lab = new Lab { Build = build, ApplicationIssue = MissingChocolatey })
+        await ImmediateWindows(build);
+        using (var lab = new Lab { Build = build })
         {
             var waiting = await lab.RunToRestart();
             var requested = await lab.RequestRestart(waiting);
@@ -69,7 +66,7 @@ internal static class MaintenanceTests
                 $"Scheduled Windows maintenance on {build} verifies after boot");
             Check.True(lab.Installs == 1 && lab.Restarts == 1 && lab.ReadinessChecks == 1 && lab.Verifications == 1,
                 $"Build {build} installs and restarts once, then verifies service readiness and update revision");
-            Check.Equal(0, lab.PackageCalls, $"Build {build} requires no Chocolatey access for Windows maintenance");
+            Check.Equal(0, lab.Lookups, $"Windows maintenance never contacts application publishers on build {build}");
         }
 
         using (var lab = new Lab { Build = build })
@@ -101,53 +98,18 @@ internal static class MaintenanceTests
         }
     }
 
-    private static async Task LegacyApplications(int build)
+    private static async Task OnlineMaintenance(int build, bool scheduled)
     {
         using var lab = new Lab { Build = build };
         var manager = lab.Manager();
-        var draft = await lab.AppDraft(scheduled: true);
-        lab.ApplicationIssue = MissingChocolatey;
-        Check.Throws<InvalidOperationException>(() => manager.PreviewAsync(draft).GetAwaiter().GetResult(),
-            $"Build {build} rejects Chocolatey archive plans without the CLI");
-        Check.Equal(0, lab.AppValidations, $"Check capability before package validation on {build}");
-        lab.ApplicationIssue = "";
-        if (build is 6002 or 6003)
-        {
-            Check.Throws<InvalidOperationException>(() => manager.PreviewAsync(draft).GetAwaiter().GetResult(),
-                $"Build {build} cannot run a Chocolatey archive job");
-            Check.True(lab.AppValidations == 0 && lab.AppInstalls == 0 && lab.Registered == null,
-                $"No Chocolatey actions or tasks on unsupported build {build}");
-            return;
-        }
-
-        await ImmediateApp(build);
-        draft.Updates.Add(lab.Patch);
-        var preview = await manager.PreviewAsync(draft);
-        lab.ApplicationIssue = MissingChocolatey;
-        Check.Throws<InvalidOperationException>(() => manager.Submit(preview),
-            $"Loss of Chocolatey after preview blocks a mixed plan on {build}");
-        Check.True(lab.Registered == null, $"Failed application preflight creates no task on {build}");
-
-        lab.ApplicationIssue = "";
-        var scheduled = manager.Submit(await manager.PreviewAsync(draft));
-        lab.ApplicationIssue = MissingChocolatey;
-        lab.UtcNow = scheduled.StartUtc;
-        var failed = await lab.Manager().WorkerAsync("run", scheduled.Id);
-        Check.True(failed.Phase == Phase.Failed && lab.AppInstalls == 0 && lab.UpdateAttempts == 0,
-            $"Loss of Chocolatey after scheduling blocks both parts of the mixed plan on {build}");
-    }
-
-    private static async Task OnlineMaintenance(int build, bool scheduled)
-    {
-        using var lab = new Lab { Build = build, ApplicationIssue = MissingChocolatey };
-        var manager = lab.Manager();
         var draft = await lab.OnlineDraft(scheduled);
         var app = draft.Apps.Single();
-        Check.Equal(PackageAction.Online, app.Action, $"Direct online offer on build {build}");
+        Check.True(app.Target.Source.StartsWith("https://www.7-zip.org/", StringComparison.Ordinal) &&
+            app.Target.Hash == lab.OnlineHash, $"Preserve publisher URL and digest on build {build}");
         Check.Equal(build is 6002 or 6003 ? "x86" : "x64", app.Before.Architecture, "Preserve installed architecture");
         var inspection = await manager.PreviewAsync(draft, inspectOnly: true);
         Check.True(!inspection.Warnings.Any() && lab.AppInstalls == 0 && lab.UpdateAttempts == 0,
-            "An online plan can be inspected without an archive or installation");
+            "Inspect the selected updates without installing anything");
         var preview = await manager.PreviewAsync(draft);
         Check.True(lab.OnlineValidations > 0 && lab.OnlineDownloads == 0,
             "Validate the publisher target before authorization without downloading an installer");
@@ -167,13 +129,11 @@ internal static class MaintenanceTests
             "Preserve the catalog version and verify the installed application version");
         Check.True(lab.OnlineDownloads == 1 && lab.AppInstalls == 1 && lab.PostInstallReads > 0 &&
             lab.Installs == 1 && lab.Verifications == 1, "Install each target once and verify both");
-        Check.True(lab.PackageCalls == 0 && saved.FeedPath == "" && saved.FeedHash == "",
-            "No local archive, package mapping or Chocolatey required");
     }
 
     private static async Task OnlineApproval()
     {
-        using var lab = new Lab { Build = 6002, ApplicationIssue = MissingChocolatey };
+        using var lab = new Lab { Build = 6002 };
         var manager = lab.Manager();
         var draft = await lab.OnlineDraft(scheduled: true);
         lab.OnlineHash = new string('D', 64);
@@ -191,8 +151,8 @@ internal static class MaintenanceTests
         var failed = await lab.Manager().WorkerAsync("run", scheduled.Id);
         Check.True(failed.Phase == Phase.Failed && failed.Apps.Single().Target.Hash != lab.OnlineHash,
             "A scheduled worker rechecks pinned metadata before changing either target");
-        Check.True(lab.OnlineDownloads == 0 && lab.UpdateAttempts == 0 && lab.PackageCalls == 0,
-            "A changed manifest cannot trigger a download, a Windows install or a switch to Chocolatey");
+        Check.True(lab.OnlineDownloads == 0 && lab.UpdateAttempts == 0,
+            "A changed manifest prevents both the publisher download and Windows installation");
     }
 
     private static async Task OnlineInstallationGuards()
@@ -220,21 +180,22 @@ internal static class MaintenanceTests
         }
     }
 
-    private static async Task ImmediateWindows(int build = 20348, string applicationIssue = "")
+    private static async Task ImmediateWindows(int build)
     {
-        using var lab = new Lab { Build = build, ApplicationIssue = applicationIssue };
+        using var lab = new Lab { Build = build };
         var manager = lab.Manager();
         var preview = await manager.PreviewAsync(lab.Draft());
         Check.Equal(0, lab.Installs, "Preview never starts Windows Update");
         var accepted = manager.Submit(preview);
         await manager.Completion;
         var job = lab.Store.Load(accepted.Id);
-        Check.Equal(Phase.Completed, job.Phase, "Windows-only maintenance completes without a package source");
+        Check.Equal(Phase.Completed, job.Phase, "Windows-only maintenance completes independently");
         Check.True(job.Checked && job.Percent == 100, "Complete only after checking the installed revision");
         Check.True(job.Results.Any(r => r.Success && r.Id == lab.Patch.Id), "Persist the successful update");
         Check.Equal(1, lab.Installs, "Install once");
         Check.Equal(1, lab.Verifications, "Verify once");
-        Check.Equal(0, lab.PackageCalls, "No Chocolatey or feed access for a Windows-only job");
+        Check.True(lab.Lookups == 0 && lab.OnlineValidations == 0 && lab.OnlineDownloads == 0,
+            "A Windows-only job does not request application updates");
         Check.True(lab.Registered == null && lab.Restarts == 0, "Immediate maintenance creates no tasks or restarts");
     }
 
@@ -248,27 +209,23 @@ internal static class MaintenanceTests
         Check.Equal(0, lab.Installs, "A modified preview has no installation side effects");
     }
 
-    private static async Task ImmediateApp(int build = 20348)
+    private static async Task ImmediateApp()
     {
-        using var lab = new Lab { Build = build };
+        using var lab = new Lab();
         var manager = lab.Manager();
-        var draft = await lab.AppDraft();
+        var draft = await lab.OnlineDraft(advanced: true);
+        draft.Updates.Clear();
         var change = draft.Apps.Single();
-        Check.True(change.Action == PackageAction.Adopt && change.Before.Advanced,
-            "Discovery recognizes an unmanaged advanced app");
-        draft.AdvancedApproved = false;
+        Check.True(change.Before.Advanced, "Discovery recognizes a publisher update requiring extra consent");
         Check.Throws<InvalidOperationException>(() => manager.PreviewAsync(draft).GetAwaiter().GetResult(),
             "Advanced apps require explicit consent");
+        Check.Equal(0, lab.OnlineValidations, "Check consent before publisher validation");
         draft.AdvancedApproved = true;
-        draft.AllowAdoption = false;
-        Check.Throws<InvalidOperationException>(() => manager.PreviewAsync(draft).GetAwaiter().GetResult(),
-            "Advanced app consent does not authorize adoption");
-        draft.AllowAdoption = true;
         var accepted = manager.Submit(await manager.PreviewAsync(draft));
         await manager.Completion;
         var saved = lab.Store.Load(accepted.Id);
         Check.True(saved.Phase == Phase.Completed && saved.Checked && saved.Percent == 100,
-            "Verify the installed application against the approved archive");
+            "Verify the installed application against the approved publisher version");
         Check.True(lab.AppInstalls == 1 && lab.PostInstallReads > 0, "Apply once and check the resulting inventory");
         Check.Equal(change.Target.Version, saved.Results.Single().Version, "Persist the approved app version");
         Check.True(lab.UpdateValidations == 0 && lab.UpdateAttempts == 0 && lab.Verifications == 0,
@@ -279,42 +236,62 @@ internal static class MaintenanceTests
     {
         using var lab = new Lab();
         var manager = lab.Manager();
-        var draft = await lab.AppDraft();
+        var draft = await lab.OnlineDraft();
         draft.BackupConfirmed = false;
-        draft.AllowAdoption = false;
         var preview = await manager.PreviewAsync(draft, inspectOnly: true);
         Check.True(preview.Warnings.Any() && preview.Apps.Count == 1, "Preview shows unapproved items and warnings");
-        Check.True(lab.AppValidations == 0 && lab.AppInstalls == 0, "Inspection never invokes an installer");
+        Check.True(lab.OnlineValidations == 0 && lab.OnlineDownloads == 0 && lab.AppInstalls == 0, "Inspection never invokes an installer");
         Check.Throws<InvalidOperationException>(() => manager.Submit(preview), "Inspection grants no approval");
         draft.BackupConfirmed = true;
-        draft.AllowAdoption = true;
         var valid = await manager.PreviewAsync(draft, inspectOnly: true);
         Check.Throws<InvalidOperationException>(() => manager.Submit(valid), "Even a valid read-only preview cannot run");
         Check.True(!lab.Store.History().Any(), "Inspection never creates a maintenance record");
     }
 
-    private static async Task ChangedFeed()
+    private static async Task BlockedApplications()
     {
         using var lab = new Lab();
         var manager = lab.Manager();
-        var scheduled = manager.Submit(await manager.PreviewAsync(await lab.AppDraft(scheduled: true)));
-        lab.Archive.Hash = new string('F', 64);
+        var draft = await lab.OnlineDraft();
+        draft.Updates.Clear();
+        var change = draft.Apps.Single();
+        draft.Apps.Add(change);
+        Check.Throws<InvalidOperationException>(() => manager.PreviewAsync(draft).GetAwaiter().GetResult(),
+            "The same installer cannot be authorized twice");
+        draft.Apps.RemoveAt(1);
+        change.Before.LocalOnly = true;
+        Check.Throws<InvalidOperationException>(() => manager.PreviewAsync(draft).GetAwaiter().GetResult(),
+            "Inventory-only products cannot be installed even in a dedicated immediate session");
+        change.Before.LocalOnly = false;
+        change.Target.Source = @"C:\Temp\installer.exe";
+        Check.Throws<InvalidOperationException>(() => manager.PreviewAsync(draft).GetAwaiter().GetResult(),
+            "Publisher downloads require an HTTPS URL");
+        Check.True(lab.OnlineValidations == 0 && lab.OnlineDownloads == 0 && !lab.Store.History().Any(),
+            "Rejected targets never reach the publisher adapter or journal");
+    }
+
+    private static async Task ChangedPolicy()
+    {
+        using var lab = new Lab();
+        var manager = lab.Manager();
+        var draft = await lab.OnlineDraft(scheduled: true);
+        var scheduled = manager.Submit(await manager.PreviewAsync(draft));
+        var settings = lab.Store.ReadSettings();
+        settings.Exclusions.Add(draft.Apps.Single().Before.ProductId);
+        lab.Store.SaveSettings(settings);
         lab.UtcNow = scheduled.StartUtc;
-        await lab.Manager().WorkerAsync("run", scheduled.Id);
-        var saved = lab.Store.Load(scheduled.Id);
-        Check.Equal(Phase.Failed, saved.Phase, "Changing an approved archive blocks a scheduled operation");
-        Check.True(saved.FeedHash == scheduled.FeedHash && saved.FeedHash != lab.Archive.Hash,
-            "Keep the digest approved by the operator");
-        Check.True(lab.AppInstalls == 0 && saved.Results.Count == 0, "Do not run an installer after archive drift");
+        var saved = await lab.Manager().WorkerAsync("run", scheduled.Id);
+        Check.Equal(Phase.Failed, saved.Phase, "The worker checks current exclusions before installation");
+        Check.True(lab.OnlineDownloads == 0 && lab.UpdateAttempts == 0 && saved.Results.Count == 0,
+            "A newly excluded product stops the entire mixed plan before any downloads");
     }
 
     private static async Task MixedRestart()
     {
         using var lab = new Lab { AppRestart = true };
         var manager = lab.Manager();
-        var draft = await lab.AppDraft(scheduled: true);
+        var draft = await lab.OnlineDraft(scheduled: true);
         draft.RestartUtc = lab.UtcNow + 60 * Timing.Minute;
-        draft.Updates.Add(lab.Patch);
         var scheduled = manager.Submit(await manager.PreviewAsync(draft));
         lab.UtcNow = scheduled.StartUtc;
         var waiting = await lab.Manager().WorkerAsync("run", scheduled.Id);
@@ -471,12 +448,12 @@ internal static class MaintenanceTests
         var recovered = lab.Store.Load(failed.Id);
         Check.True(!recovered.DomainLockHeld && lab.LockOwner == null, "Explicit recovery releases the checked owner");
         Check.True(!Safety.Active(recovered.Phase) && lab.Installs == 1 && lab.Restarts == 1,
-            "Recovery archives the uncertain outcome without repeating maintenance");
+            "Recovery records the uncertain outcome without repeating maintenance");
     }
 
     // Each worker gets a fresh coordinator. The files, simulated clock and platform state survive.
     internal sealed class Lab : IDisposable, IClock, IHost, IReadiness, IScheduler, IReports,
-        IUpdates, IPackages, IFeed, IInventory, IOnlineUpdates
+        IUpdates, IInventory, IOnlineUpdates
     {
         public long UtcNow { get; set; } = new DateTime(2025, 2, 3, 10, 0, 0, DateTimeKind.Utc).Ticks;
         public FileStore Store { get; } = new(Path.Combine(Path.GetTempPath(), "maintenance-" + Guid.NewGuid().ToString("N")));
@@ -486,18 +463,16 @@ internal static class MaintenanceTests
             Title = "System update", Category = "Security", Allowed = true
         };
         public bool Controller, ReportUnavailable, Timeout, MissingRevision, Removed, ServicesUnavailable, SignInOnLock;
-        public int Sessions, Installs, Restarts, ReadinessChecks, Verifications, PackageCalls, DownloadMinutes;
-        public int UpdateAttempts, UpdateValidations, AppInstalls, AppValidations, PostInstallReads;
-        public int OnlineValidations, OnlineDownloads;
+        public int Sessions, Installs, Restarts, ReadinessChecks, Verifications, DownloadMinutes;
+        public int UpdateAttempts, UpdateValidations, AppInstalls, PostInstallReads;
+        public int Lookups, OnlineValidations, OnlineDownloads;
         public string OnlineHash = new string('A', 64);
         public bool StaleInventory;
         private string onlineArch;
         public int Build = 20348;
-        public string ApplicationIssue = "";
         public bool AppRestart;
-        public FeedSnapshot Archive;
-        private const string Package = "spm.git.x64.exe";
-        private string installedVersion = "2.45.1";
+        private bool git;
+        private string installedVersion;
         public string Registered, LockOwner;
         public Job LockCheckpoint;
         private bool restart, rebooted;
@@ -505,7 +480,7 @@ internal static class MaintenanceTests
 
         public void Dispose() => Directory.Delete(Store.Root, true);
         public Maintenance Manager() => new(store: Store, clock: this, host: this, readiness: this,
-            scheduler: this, packages: this, updates: this, feed: this, inventory: this,
+            scheduler: this, updates: this, inventory: this,
             journal: new JobJournal(Store, this, this), onlineUpdates: this);
 
         public Job Draft(bool scheduled = false) => new()
@@ -564,7 +539,6 @@ internal static class MaintenanceTests
         private HostSnapshot Snapshot() => new()
         {
             Host = "node", Server = true, Admin = true, OS = "Windows Server", Build = this.Build,
-            ApplicationIssue = this.ApplicationIssue,
             Role = Controller ? 4 : 3, FreeBytes = 48L << 30, Zone = "UTC",
             Source = "9482f4b4-e343-43b6-b170-9a65bc822c77",
             OperatorSid = "S-1-5-21-100-200-300-1001",
@@ -658,61 +632,45 @@ internal static class MaintenanceTests
             Message = success ? "Confirmed." : "Unconfirmed."
         };
 
-        public async Task<Job> AppDraft(bool scheduled = false)
-        {
-            Archive = new FeedSnapshot { Path = Path.Combine(Store.Root, "Feed"), Hash = new string('A', 64) };
-            foreach (string version in new[] { installedVersion, "2.46.0" })
-                Archive.Packages.Add(new PackageInfo
-                {
-                    Id = Package, Version = version, FileName = $"{Package}.{version}.nupkg",
-                    Source = Archive.Path, Hash = new string(version == installedVersion ? 'B' : 'C', 64)
-                });
-            var catalog = new ApplicationCatalog(this, this, this, this);
-            var row = (await catalog.DiscoverAsync(Store.ReadSettings(), false, null, CancellationToken.None)).Single();
-            var draft = Draft(scheduled);
-            draft.Updates.Clear();
-            draft.Apps.Add(row.Offer ?? throw new InvalidOperationException(row.Status));
-            draft.AdvancedApproved = true;
-            draft.AllowAdoption = true;
-            return draft;
-        }
-
         public List<AppInfo> Read()
         {
+            if (onlineArch == null) return new();
             if (AppInstalls > 0) PostInstallReads++;
-            if (onlineArch != null)
+            var item = new AppInfo
             {
-                var zip = new AppInfo
-                {
-                    Key = $"HKLM:{onlineArch}:7-Zip", Name = "7-Zip", Publisher = "Igor Pavlov",
-                    Architecture = onlineArch, Version = installedVersion, Installer = "exe"
-                };
-                Products.Identify(zip, Products.Catalog().ToDictionary(a => a.Key), _ => onlineArch);
-                return new() { zip };
-            }
-            if (Archive == null) return new();
-            var item = Products.Catalog().Single(v => v.PackageId == Package);
-            item.Key = "machine/git";
-            item.Version = installedVersion;
+                Key = $"HKLM:{onlineArch}:" + (git ? "Git" : "7-Zip"),
+                Name = git ? "Git" : "7-Zip",
+                Publisher = git ? "The Git Development Community" : "Igor Pavlov",
+                Architecture = onlineArch, Version = installedVersion, Installer = "exe"
+            };
+            Products.Identify(item, Products.Catalog().ToDictionary(a => a.Key), _ => onlineArch);
             return new() { item };
         }
 
-        public async Task<Job> OnlineDraft(bool scheduled = false)
+        public async Task<Job> OnlineDraft(bool scheduled = false, bool advanced = false)
         {
+            git = advanced;
             onlineArch = Build is 6002 or 6003 ? "x86" : "x64";
-            installedVersion = "24.09";
-            var catalog = new ApplicationCatalog(this, this, this, this);
-            var row = (await catalog.DiscoverAsync(Store.ReadSettings(), true, null, CancellationToken.None)).Single();
+            installedVersion = git ? "2.45.1" : "24.09";
+            var catalog = new ApplicationCatalog(this, this);
+            var row = (await catalog.DiscoverAsync(Store.ReadSettings(), null, CancellationToken.None)).Single();
             var draft = Draft(scheduled);
             draft.Apps.Add(row.Offer ?? throw new InvalidOperationException(row.Status));
             return draft;
         }
 
-        public Task<PackageInfo> FindAsync(AppInfo app, CancellationToken token) => Task.FromResult(new PackageInfo
+        public Task<PackageInfo> FindAsync(AppInfo app, CancellationToken token)
         {
-            Id = app.PackageId, Version = "25.01", CatalogVersion = "25.01", Hash = OnlineHash,
-            FileName = "installer.exe", Source = "https://www.7-zip.org/a/7z2501" + (onlineArch == "x64" ? "-x64" : "") + ".exe"
-        });
+            Lookups++;
+            string version = git ? "2.46.0" : "25.01";
+            return Task.FromResult(new PackageInfo
+            {
+                Id = app.PackageId, Version = version, CatalogVersion = version, Hash = OnlineHash,
+                FileName = "installer.exe",
+                Source = git ? "https://github.com/git-for-windows/git/releases/download/v2.46.0.windows.1/Git-2.46.0-64-bit.exe"
+                    : "https://www.7-zip.org/a/7z2501" + (onlineArch == "x64" ? "-x64" : "") + ".exe"
+            });
+        }
 
         public async Task ValidateAsync(AppChange change, CancellationToken token)
         {
@@ -734,41 +692,6 @@ internal static class MaintenanceTests
             return Task.FromResult(new ItemResult
             {
                 Id = change.Target.Id, Name = change.Before.Name, Version = change.Target.Version,
-                Success = true, Code = "0"
-            });
-        }
-
-        public FeedSnapshot Current(string cachePath)
-        {
-            PackageCalls++;
-            return Archive ?? throw new InvalidOperationException("No application packages are selected.");
-        }
-
-        public Task<FeedSnapshot> ExecuteAsync(FeedRequest request, Settings settings, List<AppInfo> apps,
-            Action<ProgressEvent> progress, CancellationToken token) => throw new NotSupportedException();
-        public Task<List<PackageInfo>> ListAsync(string source, bool installed, string query, CancellationToken token)
-        {
-            PackageCalls++;
-            if (!installed || Archive == null) throw new InvalidOperationException("Unexpected package listing.");
-            return Task.FromResult(new List<PackageInfo>());
-        }
-        public Task ValidateAsync(AppChange change, string source, CancellationToken token)
-        {
-            PackageCalls++;
-            AppValidations++;
-            if (source != Archive.Path || change.Target.Id != Package || change.Before.Version != installedVersion)
-                throw new InvalidOperationException("Unexpected application selection.");
-            return Task.CompletedTask;
-        }
-        public Task<ItemResult> ApplyAsync(AppChange change, string source, Action<ProgressEvent> progress)
-        {
-            PackageCalls++;
-            AppInstalls++;
-            progress(new ProgressEvent { Stage = "Install", Message = change.Target.Id });
-            installedVersion = change.Target.Version;
-            return Task.FromResult(new ItemResult
-            {
-                Id = change.Target.Id, Name = change.Before.Name, Version = installedVersion,
                 Success = true, Restart = AppRestart, Code = AppRestart ? "3010" : "0"
             });
         }

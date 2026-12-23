@@ -1,6 +1,5 @@
 using System;
 using System.Linq;
-using System.Threading;
 using ServerPatch.Core;
 using ServerPatch.Windows;
 
@@ -31,11 +30,6 @@ internal static class WindowsSmoke
         Check.True(local.Count == 1 && !local[0].Success && local[0].RequiredReview,
             "An absent update must never be verified");
         Console.WriteLine("Offline WUA fixture result: " + local[0].Message);
-        var runner = new ChocolateyRunner();
-        var chocolatey = new ChocolateyPackages(runner, new WindowsInventory());
-        var installed = chocolatey.ListAsync("", true, "", CancellationToken.None).GetAwaiter().GetResult();
-        Check.True(installed.Count > 0, "Read machine packages from the runner's Chocolatey CLI");
-        Console.WriteLine($"Chocolatey {runner.Run("--version").Output.Trim()} inventory passed.");
         Console.WriteLine("Read-only Windows probe passed.");
     }
 }

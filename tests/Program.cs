@@ -40,11 +40,6 @@ internal static class Program
             try { OnlineFixture.Run().GetAwaiter().GetResult(); return 0; }
             catch (Exception error) { Console.Error.WriteLine(error); return 1; }
         }
-        if (args.Length == 1 && args[0] == "--offline-fixture")
-        {
-            try { OfflineFixture.Run().GetAwaiter().GetResult(); return 0; }
-            catch (Exception error) { Console.Error.WriteLine(error); return 1; }
-        }
         if (args.Length > 0)
         {
             CultureInfo.DefaultThreadCurrentCulture = CultureInfo.DefaultThreadCurrentUICulture =

@@ -38,7 +38,6 @@ public sealed class WindowsHost : IHost
             host.Issues.Add("Eseguire la versione nativa dell’applicazione per questa architettura di Windows.");
 
         Probe(host.Issues, "Sistema operativo", () => ReadSystem(host));
-        host.ApplicationIssue = PackageEnvironment.Inspect(host.Build);
         Probe(host.Issues, "Volume di sistema", () =>
             host.FreeBytes = new DriveInfo(Path.GetPathRoot(Environment.SystemDirectory)).AvailableFreeSpace);
         Probe(host.Issues, "Servizi", () => ReadServices(host));
@@ -69,11 +68,6 @@ public sealed class WindowsHost : IHost
             catch (FileNotFoundException) { continue; }
             catch (DirectoryNotFoundException) { continue; }
             throw new InvalidOperationException("Completare o annullare la sessione attiva con la versione che l’ha creata.");
-        }
-        foreach (var process in System.Diagnostics.Process.GetProcessesByName("choco"))
-        {
-            using (process)
-                if (!process.HasExited) throw new InvalidOperationException("Chocolatey è già in esecuzione.");
         }
     }
 

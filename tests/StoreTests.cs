@@ -105,32 +105,31 @@ internal static class StoreTests
     {
         var settings = store.ReadSettings();
         settings.StartHour = 7;
-        settings.OnlineSource = "https://example.invalid/feed";
-        settings.Policies.Add("googlechrome", new Policy { Good = "1.0.0", Bad = { "2.0.0" } });
+        const string product = "spm.googlechrome.x64.msi";
+        settings.Policies.Add(product, new Policy { Good = "1.0.0", Bad = { "2.0.0" } });
         store.SaveSettings(settings);
         Check.Equal(7, store.ReadSettings().StartHour, "Persist settings");
-        Check.Equal("2.0.0", store.ReadSettings().Policies["googlechrome"].Bad.Single(),
+        Check.Equal("2.0.0", store.ReadSettings().Policies[product].Bad.Single(),
             "Persist version suspensions");
         string profile = Path.Combine(parent, "profile.json");
         settings.StartHour = 12;
-        settings.Mappings.Add("spm.googlechrome.x64.msi", "googlechrome");
+        settings.StartMinute = 30;
+        settings.ReserveGb = 15;
         settings.Exclusions.Add("firefox");
-        settings.Associations.Add("sample", "external");
-        settings.Policies.Clear();
+        settings.Policies[product].Good = "1.5.0";
         store.ExportSettings(settings, profile);
         string portable = File.ReadAllText(profile);
-        Check.True(!portable.Contains("example.invalid") && !portable.Contains("Policies"), "Exclude machine settings");
+        Check.True(!portable.Contains(product) && !portable.Contains("Policies"), "Keep version policies out of portable profiles");
         var imported = store.ImportSettings(profile);
         Check.Equal(12, imported.StartHour, "Load a portable schedule");
-        Check.Equal(settings.OnlineSource, imported.OnlineSource, "Keep the local feed source");
-        Check.Equal("googlechrome", imported.Mappings["spm.googlechrome.x64.msi"], "Transfer package mappings");
-        Check.Equal("external", imported.Associations["sample"], "Transfer catalog links");
+        Check.Equal(30, imported.StartMinute, "Transfer schedule minutes");
+        Check.Equal(15, imported.ReserveGb, "Transfer disk reserve");
         Check.Equal("firefox", imported.Exclusions.Single(), "Transfer exclusions");
-        Check.Equal("1.0.0", imported.Policies["googlechrome"].Good, "Keep local version approvals");
+        Check.Equal("1.0.0", imported.Policies[product].Good, "Keep local version approvals");
         if (File.Exists("ServerPatch.sln"))
         {
             var sample = store.ImportSettings(Path.Combine("examples", "profile.json"));
-            Check.Equal("7zip.install", sample.Mappings["spm.7zip.x64.exe"], "Import the documented sample profile");
+            Check.Equal(22, sample.StartHour, "Import the documented sample profile");
         }
         File.WriteAllText(profile, portable.Replace("\"Schema\":1", "\"Schema\":2"));
         Check.Throws<InvalidDataException>(() => store.ImportSettings(profile), "Reject incompatible profile versions");
@@ -141,11 +140,18 @@ internal static class StoreTests
     static void Render(FileStore store, string parent, Job job)
     {
         var reports = new Reports(store.Root);
+        job.Apps.Add(new AppChange
+        {
+            Before = new AppInfo { Name = "Example", ProductId = "7zip", Version = "1.0", Architecture = "x64" },
+            Target = new PackageInfo { Id = "spm.7zip.x64.exe", Version = "2.0" }
+        });
         string html = reports.Write(job);
         string document = File.ReadAllText(html);
         Check.True(document.Contains("lang=\"it\"") && document.Contains("Fixture / Completata")
             && document.Contains("Riavvio necessario No") && document.Contains("Risultati"),
             "Italian report labels independent of process culture");
+        Check.True(System.Net.WebUtility.HtmlDecode(document).Contains("Example 1.0 → 2.0 · x64 · spm.7zip.x64.exe"),
+            "Display application versions and architecture");
         Check.True(document.Contains("&lt;script&gt;") && !document.Contains("<script>"), "Escape report fields");
         Check.True(File.ReadAllText(Path.ChangeExtension(html, ".txt")).Contains(job.Status),
             "Preserve literal text in plain report");

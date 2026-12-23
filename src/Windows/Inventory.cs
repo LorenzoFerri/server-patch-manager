@@ -11,16 +11,10 @@ namespace ServerPatch.Windows;
 public sealed class WindowsInventory : IInventory
 {
     private const string Uninstall = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall";
-    private readonly Func<IReadOnlyDictionary<string, string>> mappings;
-
-    public WindowsInventory(Func<IReadOnlyDictionary<string, string>> mappings = null)
-    {
-        this.mappings = mappings;
-    }
 
     public List<AppInfo> Read()
     {
-        var variants = Products.Catalog(mappings?.Invoke())
+        var variants = Products.Catalog()
             .ToDictionary(a => a.Key, StringComparer.OrdinalIgnoreCase);
         var apps = new List<AppInfo>();
 

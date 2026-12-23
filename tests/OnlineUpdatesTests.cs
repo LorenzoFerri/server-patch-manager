@@ -61,11 +61,10 @@ internal static class OnlineUpdatesTests
         web.App.Version = "26.05";
         web.App.Key = "HKLM:x86:7zip";
         using var online = new OnlineUpdates(web, "", web, 6002, false);
-        // Default settings with no Chocolatey, no package source and no local archive.
-        var catalog = new ApplicationCatalog(web, null, null, online);
-        var rows = await catalog.DiscoverAsync(new Settings(), true, null, default);
+        var catalog = new ApplicationCatalog(web, online);
+        var rows = await catalog.DiscoverAsync(new Settings(), null, default);
         var offer = rows.Single().Offer;
-        Check.True(offer?.Action == PackageAction.Online && offer.Target.Hash == Hash &&
+        Check.True(offer != null && offer.Target.Hash == Hash &&
             offer.Target.Source == Url && offer.Target.Version == "26.06", "Server 2008 x86 direct online offer");
         await online.ValidateAsync(offer, default);
         Check.True(web.Calls.Count == 3 && web.Calls[2] == web.Calls[1], "Recheck the exact approved version");
@@ -73,7 +72,7 @@ internal static class OnlineUpdatesTests
         void Reject(string yaml, string reason)
         {
             web.Yaml = yaml;
-            var found = catalog.DiscoverAsync(new Settings(), true, null, default).GetAwaiter().GetResult().Single();
+            var found = catalog.DiscoverAsync(new Settings(), null, default).GetAwaiter().GetResult().Single();
             Check.True(found.Offer == null, reason);
         }
         web.Yaml = Manifest.Replace(Hash, new string('C', 64));
@@ -87,7 +86,7 @@ internal static class OnlineUpdatesTests
         Reject(Manifest + Manifest.Substring(Manifest.IndexOf("- Architecture:", StringComparison.Ordinal)), "Ambiguous entries");
         web.Yaml = Manifest;
         web.Offline = true;
-        var failed = (await catalog.DiscoverAsync(new Settings(), true, null, default)).Single();
+        var failed = (await catalog.DiscoverAsync(new Settings(), null, default)).Single();
         Check.True(failed.LookupFailed && failed.Offer == null && failed.Status.Contains("rete"), "Visible per-product network failure");
         web.Offline = false;
         web.Changed = true;

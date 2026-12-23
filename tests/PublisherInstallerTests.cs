@@ -73,7 +73,7 @@ internal static class PublisherInstallerTests
             Id = "7zip.7zip", Version = "25.01", Hash = Hash(image), Source = Source, FileName = "installer.exe"
         };
         var app = new AppInfo { Name = "7-Zip", ProductId = "7zip", Installer = "exe", Architecture = "x64" };
-        var change = new AppChange { Before = app, Target = target, Action = PackageAction.Online };
+        var change = new AppChange { Before = app, Target = target };
         var endpoint = new Endpoint();
         using var client = new HttpClient(endpoint);
         int admissions = 0, launches = 0, exit = 3010;

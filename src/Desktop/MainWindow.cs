@@ -8,7 +8,7 @@ using ServerPatch.Core;
 
 namespace ServerPatch.Desktop;
 
-internal enum Page { Server, Windows, Applications, Plan, Archive, History, Logs, Diagnostics, Catalog }
+internal enum Page { Server, Windows, Applications, Plan, History, Logs, Diagnostics }
 
 public sealed class MainWindow : Form
 {
@@ -28,7 +28,6 @@ public sealed class MainWindow : Form
     private readonly Button stop;
     private readonly Overview overview;
     private readonly MaintenancePlan plan;
-    private readonly PackageLibrary library;
     private IDisposable watcher;
     private CancellationTokenSource operation;
 
@@ -62,17 +61,14 @@ public sealed class MainWindow : Form
         Selection = new Inventory(this);
         Sessions = new Sessions(this);
         plan = new MaintenancePlan(this);
-        library = new PackageLibrary(this);
         overview = new Overview(this);
         Add(Page.Server, "Server", "Cerca gli aggiornamenti di Windows e delle applicazioni, poi verifica la selezione.", overview.Content);
         Add(Page.Windows, "Windows Update", "Scegli le patch disponibili dalla sorgente configurata sul server.", Selection.Windows);
         Add(Page.Applications, "Applicazioni", "Cerca gli aggiornamenti online. In Dettagli trovi l’origine dei file e le impronte SHA-256.", Selection.Applications);
         Add(Page.Plan, "Piano di intervento", "Modifica le scelte in Windows Update e Applicazioni. I filtri conservano le spunte.", plan.Content);
-        Add(Page.Archive, "Archivio pacchetti", "Qui puoi gestire i pacchetti locali di Chocolatey, se li utilizzi.", library.Archive);
         Add(Page.History, "Sessioni", "Seleziona un intervento per controllarne l’avanzamento, l’esito e i rapporti.", Sessions.History);
         Add(Page.Logs, "Registri", "Consulta il registro della sessione o le operazioni di manutenzione di Windows.", Sessions.Logs);
         Add(Page.Diagnostics, "Cronologia", "Consulta gli eventi di Windows Update e verifica se serve un riavvio.", Selection.Diagnostics);
-        Add(Page.Catalog, "Catalogo", "Catalogo facoltativo di Chocolatey. Imposta la sorgente HTTPS in Server → Impostazioni.", library.Catalog);
 
         foreach (Page page in Enum.GetValues(typeof(Page)))
         {
@@ -190,8 +186,6 @@ public sealed class MainWindow : Form
         if (page == Page.Server)
             await Run("Lettura dei dati del server", overview.Loaded ? overview.LoadNotice : overview.Refresh);
         if (page == Page.History || page == Page.Logs) await Run("Caricamento delle sessioni", Sessions.Refresh);
-        if (page == Page.Archive) await Run("Verifica dell’archivio pacchetti", library.Verify);
-        if (page == Page.Catalog) await Run("Caricamento del catalogo", library.RefreshCatalog);
     }
 
     internal Task UpdateNotice() => overview.LoadNotice();

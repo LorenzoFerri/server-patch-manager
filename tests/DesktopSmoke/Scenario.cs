@@ -15,7 +15,6 @@ internal sealed class Scenario : IConsoleService, IDisposable
     public bool Subscribed => changed != null;
     public int WindowsChecks { get; private set; }
     public int OnlineChecks { get; private set; }
-    public int ArchiveChecks { get; private set; }
     public bool WindowsUnavailable { get; set; }
     public bool AppsUnavailable { get; set; }
     public bool PartialLookup { get; set; }
@@ -76,46 +75,34 @@ internal sealed class Scenario : IConsoleService, IDisposable
         });
     }
 
-    public Task<List<AppRow>> AppsAsync(bool online, IProgress<ProgressEvent> progress, CancellationToken token)
+    public Task<List<AppRow>> AppsAsync(IProgress<ProgressEvent> progress, CancellationToken token)
     {
-        if (online) OnlineChecks++;
-        else ArchiveChecks++;
+        OnlineChecks++;
         if (AppsUnavailable)
             return Task.FromException<List<AppRow>>(new InvalidOperationException("Servizio del produttore non disponibile"));
-        var app = new AppInfo { Name = "Applicazione di prova", Version = "6.1" };
+        var app = new AppInfo { Name = "Applicazione di prova", Version = "6.1", PackageId = "example" };
         var offer = new AppChange
         {
-            Action = online ? PackageAction.Online : PackageAction.Update,
             Before = app,
-            Target = new PackageInfo { Id = "example", Version = "7.1",
-                Source = online ? "https://example.org/example.exe" : @"C:\Archive" }
+            Target = new PackageInfo
+            {
+                Id = app.PackageId, Version = "7.1", Source = "https://example.org/example.exe", Hash = new string('a', 64)
+            }
         };
-        var rows = new List<AppRow>
+        var advanced = new AppInfo { Name = "Applicazione avanzata", Advanced = true, PackageId = "advanced" };
+        return Task.FromResult(new List<AppRow>
         {
             new() { App = app, Offer = offer, Available = "7.1" },
-            new() { App = new AppInfo { Name = "Altra applicazione" }, LookupFailed = PartialLookup }
-        };
-        if (online)
-        {
-            var advanced = new AppInfo { Name = "Applicazione avanzata", Advanced = true };
-            rows.Add(new AppRow { App = advanced, Offer = new AppChange
+            new() { App = new AppInfo { Name = "Altra applicazione" }, LookupFailed = PartialLookup },
+            new()
             {
-                Before = advanced, Action = PackageAction.Online, Target = new PackageInfo { Id = "advanced" }
-            } });
-        }
-        return Task.FromResult(rows);
-    }
-
-    public Task<FeedSnapshot> FeedAsync(FeedRequest request, IProgress<ProgressEvent> progress, CancellationToken token)
-    {
-        if (request.Action != FeedAction.Verify) throw new NotSupportedException();
-        return Task.FromResult(new FeedSnapshot
-        {
-            Packages = new List<PackageInfo> { new() { Id = "example", Version = "7.1" } }
+                App = advanced, Offer = new AppChange
+                {
+                    Before = advanced, Target = new PackageInfo { Id = advanced.PackageId }
+                }
+            }
         });
     }
-
-    public Task<List<AppInfo>> CatalogAsync() => Task.FromResult(Products.Catalog());
 
     public Task<List<UpdateEvent>> UpdateHistoryAsync() => Task.FromResult(new List<UpdateEvent>
     {
@@ -136,13 +123,11 @@ internal sealed class Scenario : IConsoleService, IDisposable
     public Task CancelAsync(string id) => throw new NotSupportedException();
     public Task RecoverAsync(string id) => throw new NotSupportedException();
     public Task<BackupReport> CheckBackupAsync(BackupRequest request, CancellationToken token) => throw new NotSupportedException();
-    public Task<List<PackageInfo>> SearchAsync(string id, CancellationToken token) => throw new NotSupportedException();
     public Task<string> ExplainAsync(UpdateEvent item) => throw new NotSupportedException();
     public Task<List<string>> DiagnoseAsync() => throw new NotSupportedException();
     public Task SaveSettingsAsync(Settings settings) => throw new NotSupportedException();
     public Task ImportSettingsAsync(string path) => throw new NotSupportedException();
     public Task ExportSettingsAsync(string path) => throw new NotSupportedException();
     public Task SetPolicyAsync(AppInfo app, RuleAction action) => throw new NotSupportedException();
-    public Task AssociateAsync(AppInfo app, string id) => throw new NotSupportedException();
     public Task ExportReportAsync(string id, string directory, bool diagnostic) => throw new NotSupportedException();
 }

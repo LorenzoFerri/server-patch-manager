@@ -51,16 +51,11 @@ public sealed class ConsoleService : IConsoleService
     public Task CancelAsync(string id) => Task.Run(() => maintenance.Cancel(id));
     public Task RecoverAsync(string id) => Task.Run(() => maintenance.Recover(id));
 
-    public Task<List<AppRow>> AppsAsync(bool online, IProgress<ProgressEvent> progress, CancellationToken token) =>
-        library.AppsAsync(online, progress, token);
-    public Task<List<AppInfo>> CatalogAsync() => library.CatalogAsync();
-    public Task<List<PackageInfo>> SearchAsync(string id, CancellationToken token) => library.SearchAsync(id, token);
+    public Task<List<AppRow>> AppsAsync(IProgress<ProgressEvent> progress, CancellationToken token) =>
+        library.AppsAsync(progress, token);
     public Task<Settings> SettingsAsync() => library.SettingsAsync();
     public Task SaveSettingsAsync(Settings settings) => library.SaveSettingsAsync(settings);
     public Task ExportSettingsAsync(string path) => library.ExportSettingsAsync(path);
     public Task ImportSettingsAsync(string path) => library.ImportSettingsAsync(path);
     public Task SetPolicyAsync(AppInfo app, RuleAction action) => library.SetPolicyAsync(app, action);
-    public Task AssociateAsync(AppInfo app, string id) => library.AssociateAsync(app, id);
-    public Task<FeedSnapshot> FeedAsync(FeedRequest request, IProgress<ProgressEvent> progress, CancellationToken token) =>
-        library.FeedAsync(request, progress, token);
 }

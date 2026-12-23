@@ -18,7 +18,7 @@ internal static class InventoryTests
             // Turkish casing catches accidental culture-specific identifier comparisons.
             CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("tr-TR");
             Profiles();
-            Mappings();
+            StableVariants();
             IdentityChecks();
             ImageChecks();
         }
@@ -46,8 +46,9 @@ internal static class InventoryTests
     private static void Profiles()
     {
         Check.Equal(21, Catalog.Values.Select(p => p.ProductId).Distinct().Count(), "Product profiles");
-        Check.True(Catalog.Values.All(p => Input.PackageId(p.PackageId) && Input.PackageId(p.UpstreamId)),
-            "Package IDs use a language-independent alphabet");
+        Check.True(Catalog.Values.All(p => p.PackageId.StartsWith("spm.", StringComparison.Ordinal) &&
+            p.PackageId == p.Key && Products.VariantId(p) == p.Key),
+            "Internal variant IDs remain consistent across catalogue and policy lookups");
         Check.True(Catalog.Values.All(p => Products.ProcessNames(p.ProductId).Length > 0),
             "All profiles provide application process checks");
         Check.True(Catalog.Values.Where(p => p.LocalOnly).All(p => p.Advanced), "Local approvals");
@@ -89,33 +90,28 @@ internal static class InventoryTests
         Check.True(!Products.SupportsVersion("vcredist140-x64", "15.0"), "Runtime family guard");
     }
 
-    private static void Mappings()
+    private static void StableVariants()
     {
-        const string key = "spm.7zip.x64.exe";
-        var mappings = new Dictionary<string, string>
+        foreach (string arch in new[] { "x64", "x86" })
+        foreach (string format in new[] { "exe", "msi" })
         {
-            [key] = "7zip.install",
-            ["spm.firefox.x64.de.exe"] = "company.firefox-de"
-        };
-        var catalog = Products.Catalog(mappings).ToDictionary(p => p.Key, StringComparer.OrdinalIgnoreCase);
-        Check.Equal("7zip.install", catalog[key].PackageId, "Selected trusted internal ID");
-        Check.Equal(key, Products.VariantId(catalog[key]), "Mapping retains original variant");
-        Check.Equal(key, Catalog[key].PackageId, "Default catalog is independent from operator mappings");
-        var locale = new AppInfo
-        {
-            Name = "Mozilla Firefox (x64 de)", Publisher = "Mozilla",
-            Version = "130.0", Architecture = "x64", Installer = "exe"
-        };
-        Products.Identify(locale, catalog, _ => "");
-        Check.Equal("company.firefox-de", locale.PackageId, "Explicitly approved additional locale");
-        Check.True(!catalog.ContainsKey("spm.firefox.x86.de.exe"), "No other variant approved implicitly");
-        mappings["spm.7zip.x86.exe"] = "7ZIP.INSTALL";
-        Check.Throws<ArgumentException>(() => Products.Catalog(mappings), "One target per variant");
-        foreach (string invalid in new[] { "all", "bad id", "spm.googlechrome.x64.msi", "vlc" })
-            Check.Throws<ArgumentException>(() => Products.Catalog(new Dictionary<string, string> { [key] = invalid }),
-                "Invalid or conflicting mapping " + invalid);
-        Check.Throws<ArgumentException>(() => Products.Catalog(new Dictionary<string, string> { ["unknown"] = "custom" }),
-            "Unknown variant cannot authorize installation");
+            var app = Match($"7-Zip 25.01 ({arch})", "Igor Pavlov", view: arch, format: format);
+            Check.Equal($"spm.7zip.{arch}.{format}", app.PackageId, "Policy separates architecture and format");
+        }
+
+        var english = Match("Mozilla Firefox (x64 en-us)", "Mozilla");
+        Check.Equal("en-US", english.Locale, "Preserve canonical catalog locale independent of registry casing");
+        Check.Equal("spm.firefox.x64.en-us.exe", english.PackageId, "Canonical language ID");
+        var italian = Match("Mozilla Firefox ESR (x86 it)", "Mozilla", view: "x86", format: "msi");
+        Check.Equal("spm.firefox-esr.x86.it.msi", italian.PackageId, "Preserve locale, channel and installer");
+        Check.Equal("", Match("Mozilla Firefox (x64 de)", "Mozilla").PackageId,
+            "Never substitute another language for an unsupported browser installation");
+
+        var changed = Products.Catalog().ToDictionary(p => p.Key, StringComparer.OrdinalIgnoreCase);
+        changed["spm.7zip.x64.exe"].PackageId = "spm.7zip.x86.exe";
+        var observed = Match("7-Zip 25.01 (x64)", "Igor Pavlov");
+        Products.Identify(observed, changed, _ => "x64");
+        Check.Equal("", observed.PackageId, "A changed catalog entry cannot redirect an installed variant");
     }
 
     private static void IdentityChecks()

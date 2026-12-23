@@ -49,10 +49,9 @@ internal static class Summary
         $"{item.Title}   {item.Kb}   {Italian.Category(item.Category)}\n{item.Id}  rev. {item.Revision}    SQL {YesNo(item.Sql)}    Installazione separata {YesNo(item.Exclusive)}";
 
     public static string Change(AppChange item) =>
-        $"{ActionName(item.Action)}   {item.Before.Name}    {item.Before.Architecture}   {item.Before.Locale}\n" +
-        $"{item.Target.Id}    {item.Before.Version} → {item.Target.Version}    {item.Target.Hash}\n" +
-        (item.Action == PackageAction.Online ? $"Indirizzo di download    {item.Target.Source}\n" : "") +
-        (item.AllowMissing ? "Programma di installazione precedente non disponibile\n" : "");
+        $"{item.Before.Name}    {item.Before.Architecture}   {item.Before.Locale}\n" +
+        $"{item.Target.Id}    {item.Before.Version} → {item.Target.Version}\n" +
+        $"Indirizzo di download    {item.Target.Source}\nSHA-256    {item.Target.Hash}\n";
 
     public static string Session(Job job)
     {
@@ -72,19 +71,14 @@ internal static class Summary
         foreach (var result in job.Results)
             b.AppendLine($"{result.Name}   {result.Version}   {(result.Success ? "Riuscito" : "Non riuscito")}    {result.Code}    {result.Message}");
 
-        if (job.Apps.Count != 0)
-        {
-            if (!string.IsNullOrEmpty(job.FeedPath))
-                b.AppendLine($"\nArchivio    {job.FeedPath}\nSHA-256    {job.FeedHash}");
-            foreach (var item in job.Apps) b.AppendLine(Change(item));
-        }
+        foreach (var item in job.Apps) b.AppendLine(Change(item));
         if (job.Updates.Count != 0)
         {
             b.AppendLine("\nOrigine aggiornamenti Windows    " + job.Baseline.Source);
             foreach (var patch in job.Updates) b.AppendLine(Patch(patch));
         }
         b.AppendLine($"\nAutorizzazioni    SQL {YesNo(job.SqlApproved)}    Licenze accettate {YesNo(job.LicenseApproved)}    Modifiche avanzate {YesNo(job.AdvancedApproved)}");
-        b.AppendLine($"Passaggio a Chocolatey {YesNo(job.AllowAdoption)}    Pacchetti precedenti facoltativi {YesNo(job.AllowMissing)}    Sessioni RDP disconnesse ammesse {YesNo(job.AllowDisconnected)}");
+        b.AppendLine($"Sessioni RDP disconnesse ammesse {YesNo(job.AllowDisconnected)}");
         if (job.AllowHyperV)
         {
             b.AppendLine($"Hyper-V    Riavvio host {YesNo(job.AllowHyperVRestart)}    Macchine virtuali attive ammesse {YesNo(job.AllowRunningGuests)}");

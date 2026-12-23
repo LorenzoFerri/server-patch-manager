@@ -1,5 +1,4 @@
 using System;
-using System.Globalization;
 using System.Linq;
 using System.Text.RegularExpressions;
 
@@ -28,11 +27,6 @@ public static class Input
         !string.Equals(id, "all", StringComparison.OrdinalIgnoreCase) &&
         Regex.IsMatch(id, @"\A[a-zA-Z0-9]+(?:[_.-][a-zA-Z0-9]+)*\z", RegexOptions.CultureInvariant);
 
-    public static bool Source(string source) => !string.IsNullOrWhiteSpace(source) && source.Length <= 2048 &&
-        !source.Any(c => char.IsControl(c) || char.IsWhiteSpace(c) || ";,\"'\\?#".Contains(c)) &&
-        Uri.TryCreate(source, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps &&
-        uri.UserInfo.Length == 0 && uri.Host.Length > 0;
-
     public static void Validate(Settings value)
     {
         if (value == null || value.StartHour is < 0 or > 23 || value.StartMinute is < 0 or > 59 ||
@@ -40,14 +34,11 @@ public static class Input
             value.WindowMinutes is < 30 or > 720 || value.RestartAfterMinutes < 20 ||
             value.RestartAfterMinutes > value.WindowMinutes - 10)
             throw new ArgumentException("Pianificazione o spazio di riserva non validi. Controlla la finestra di manutenzione, l’orario di riavvio e lo spazio libero.");
-        if (value.Policies == null || value.Mappings == null || value.Exclusions == null || value.Associations == null ||
-            value.CachePath == null || value.OnlineSource != "" && !Source(value.OnlineSource) ||
+        if (value.Policies == null || value.Exclusions == null ||
             value.Exclusions.Any(id => !PackageId(id)) ||
-            value.Associations.Any(p => string.IsNullOrWhiteSpace(p.Key) || !PackageId(p.Value)) ||
             value.Policies.Any(p => !PackageId(p.Key) || p.Value?.Bad == null ||
                 p.Value.Good != "" && !Versions.Valid(p.Value.Good) || p.Value.Bad.Any(v => !Versions.Valid(v))))
-            throw new ArgumentException("Controlla l’origine dei pacchetti, le esclusioni, le associazioni e i criteri per le versioni.");
-        Products.Catalog(value.Mappings);
+            throw new ArgumentException("Controlla le esclusioni e i criteri per le versioni.");
     }
 }
 

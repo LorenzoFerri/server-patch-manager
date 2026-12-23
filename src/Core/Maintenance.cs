@@ -13,9 +13,7 @@ public sealed class Maintenance
     private readonly IHost host;
     private readonly IReadiness readiness;
     private readonly IScheduler scheduler;
-    private readonly IPackages packages;
     private readonly IUpdates updates;
-    private readonly IFeed feed;
     private readonly IOnlineUpdates onlineUpdates;
     private readonly IInventory inventory;
     private readonly JobJournal journal;
@@ -24,7 +22,7 @@ public sealed class Maintenance
     public Task Completion { get; private set; } = Task.CompletedTask;
 
     public Maintenance(IStore store, IClock clock, IHost host, IReadiness readiness,
-        IScheduler scheduler, IPackages packages, IUpdates updates, IFeed feed,
+        IScheduler scheduler, IUpdates updates,
         IInventory inventory, JobJournal journal, IOnlineUpdates onlineUpdates)
     {
         this.store = store;
@@ -32,9 +30,7 @@ public sealed class Maintenance
         this.host = host;
         this.readiness = readiness;
         this.scheduler = scheduler;
-        this.packages = packages;
         this.updates = updates;
-        this.feed = feed;
         this.onlineUpdates = onlineUpdates;
         this.inventory = inventory;
         this.journal = journal;
@@ -59,8 +55,6 @@ public sealed class Maintenance
         job.SqlApproved = draft.SqlApproved;
         job.LicenseApproved = draft.LicenseApproved;
         job.AdvancedApproved = draft.AdvancedApproved;
-        job.AllowAdoption = draft.AllowAdoption;
-        job.AllowMissing = draft.AllowMissing;
         job.AllowDisconnected = draft.AllowDisconnected;
         job.AllowHyperV = draft.AllowHyperV;
         job.AllowRunningGuests = draft.AllowRunningGuests;
@@ -78,47 +72,23 @@ public sealed class Maintenance
             }
             Inspect(() => CheckPlan(job, clock.UtcNow));
             Inspect(() => CheckHost(job, job.Baseline));
-            if (job.Apps.Count > 0)
-            {
-                var archive = ReadArchive(job, settings, true);
-                foreach (var app in job.Apps)
-                    Inspect(() => ApplicationCatalog.ValidateTarget(settings, app, archive));
-            }
+            foreach (var app in job.Apps)
+                Inspect(() => ApplicationCatalog.ValidateTarget(settings, app));
             return job;
         }
         CheckPlan(job, clock.UtcNow);
         CheckHost(job, job.Baseline);
-        await ValidateTargets(job, settings, true).ConfigureAwait(false);
+        await ValidateTargets(job, settings).ConfigureAwait(false);
         Interlocked.Exchange(ref review, new PlanReview(job, settings));
         return job;
     }
 
-    private FeedSnapshot ReadArchive(Job job, Settings settings, bool preview)
+    private async Task ValidateTargets(Job job, Settings settings)
     {
-        if (job.Apps.All(a => a.Action == PackageAction.Online)) return null;
-        var current = feed.Current(settings.CachePath);
-        if (preview)
+        foreach (var change in job.Apps)
         {
-            job.FeedPath = current.Path;
-            job.FeedHash = current.Hash;
-        }
-        Require(current.Path == job.FeedPath && current.Hash == job.FeedHash, "L’archivio dei pacchetti approvato è cambiato.");
-        return current;
-    }
-
-    private async Task ValidateTargets(Job job, Settings settings, bool preview)
-    {
-        if (job.Apps.Count > 0)
-        {
-            var current = ReadArchive(job, settings, preview);
-            foreach (var change in job.Apps)
-            {
-                ApplicationCatalog.ValidateTarget(settings, change, current);
-                if (change.Action == PackageAction.Online)
-                    await onlineUpdates.ValidateAsync(change, CancellationToken.None).ConfigureAwait(false);
-                else
-                    await packages.ValidateAsync(change, job.FeedPath, CancellationToken.None).ConfigureAwait(false);
-            }
+            ApplicationCatalog.ValidateTarget(settings, change);
+            await onlineUpdates.ValidateAsync(change, CancellationToken.None).ConfigureAwait(false);
         }
         if (job.Updates.Count != 0) updates.Validate(job.Updates);
     }
@@ -203,7 +173,7 @@ public sealed class Maintenance
             Require(!MissingCritical(job, current).Any(), "Prima dell’esecuzione un servizio critico o una condivisione non risulta più disponibile.");
             job.Baseline.RunningServices = current.RunningServices;
             job.Baseline.Shares = current.Shares;
-            await ValidateTargets(job, store.ReadSettings(), false).ConfigureAwait(false);
+            await ValidateTargets(job, store.ReadSettings()).ConfigureAwait(false);
             void Progress(ProgressEvent step) =>
                 journal.Record(job, Phase.Running, step.Stage + " · " + step.Message, Math.Min(step.Percent, 99));
             void Capture(ItemResult result)
@@ -212,24 +182,16 @@ public sealed class Maintenance
                 job.RestartNeeded |= result.Restart || result.BatchRestart;
                 journal.Record(job, Phase.Running, result.Name + " · " + result.Message);
             }
+            void BeforeInstall()
+            {
+                Guard(job);
+                changing = true;
+            }
 
             foreach (var change in job.Apps)
             {
                 Guard(job);
-                ItemResult result;
-                if (change.Action == PackageAction.Online)
-                {
-                    result = await onlineUpdates.ApplyAsync(change, Progress, () =>
-                    {
-                        Guard(job);
-                        changing = true;
-                    }).ConfigureAwait(false);
-                }
-                else
-                {
-                    changing = true;
-                    result = await packages.ApplyAsync(change, job.FeedPath, Progress).ConfigureAwait(false);
-                }
+                var result = await onlineUpdates.ApplyAsync(change, Progress, BeforeInstall).ConfigureAwait(false);
                 Capture(result);
                 Require(result.Success && !result.RequiredReview, "Manutenzione delle applicazioni interrotta. Controlla l’esito dell’installazione.");
                 if (job.RestartNeeded || host.Inspect().PendingRestart)
@@ -241,11 +203,7 @@ public sealed class Maintenance
             if (!job.RestartNeeded && job.Updates.Count > 0)
             {
                 Guard(job);
-                await updates.InstallAsync(job.Updates, Progress, Capture, () =>
-                {
-                    Guard(job);
-                    changing = true;
-                }).ConfigureAwait(false);
+                await updates.InstallAsync(job.Updates, Progress, Capture, BeforeInstall).ConfigureAwait(false);
             }
             Require(job.Results.All(r => r.Success && !r.RequiredReview), "Un programma di installazione ha segnalato un risultato incompleto.");
             job.RestartNeeded |= host.Inspect().PendingRestart;

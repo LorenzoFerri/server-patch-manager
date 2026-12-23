@@ -98,6 +98,8 @@ internal static class Program
         }
 
         Check(scenario.Subscribed && form.Text.Contains("TEST-SERVER"), "Server inspection did not complete.");
+        Check(Visible(form).OfType<Button>().Count(b => b.Dock == DockStyle.Top) == 7,
+            "Unexpected navigation pages.");
         VerifyGuide();
         if (size.Width == 1280 && Environment.GetEnvironmentVariable("SERVERPATCH_PREVIEW") is string preview)
         {
@@ -135,7 +137,9 @@ internal static class Program
             "Bulk selection retained hidden SQL.");
 
         Click("Applicazioni");
-        Click("Cerca nell’archivio");
+        Click("Cerca online");
+        Check(scenario.OnlineChecks == 1 && Grid().RowCount == 3 && Grid().Rows[1].Cells[0].ReadOnly,
+            "Direct search should show all applications and prevent selecting an unavailable update.");
         Click("Seleziona standard visibili");
         Filter().Text = "Altra";
         Check(HiddenSelection(), "The hidden application was lost.");
@@ -143,27 +147,27 @@ internal static class Program
         VerifyGuide();
         Click("Anteprima");
         var draft = scenario.Draft;
-        Check(draft?.Apps.Single().Target.Id == "example" && draft.Updates.Single().Kb == "KB54321",
+        var target = draft?.Apps.Single().Target;
+        Check(target?.Id == "example" && target.Version == "7.1" && target.Source == "https://example.org/example.exe" &&
+            target.Hash == new string('a', 64) && draft.Updates.Single().Kb == "KB54321",
             "Preview did not include the exact selected updates.");
         Check(!draft.LicenseApproved && !draft.BackupConfirmed, "Preview granted approval.");
 
         // Stale filters and consents from previous manual checks must not affect Check all.
-        Check(string.IsNullOrEmpty(scenario.SettingsAsync().GetAwaiter().GetResult().OnlineSource),
-            "This test must run without a configured Chocolatey source.");
         Visible(form).OfType<CheckBox>().Single(c => c.Text.StartsWith("Ho verificato")).Checked = true;
         Click("Windows Update");
         Filter().Text = "Aggiornamento SQL";
         Click("Server");
         Click("Cerca aggiornamenti");
-        Check(scenario.WindowsChecks == 2 && scenario.OnlineChecks == 1 && scenario.ArchiveChecks == 1,
-            "Combined check must read Windows and online offers once, without opening an archive.");
+        Check(scenario.WindowsChecks == 2 && scenario.OnlineChecks == 2,
+            "Combined check must read Windows and online offers once.");
         Check(Summary().Contains("Windows Update") && Summary().Contains("Applicazioni"), "Missing combined summary.");
         Click("Anteprima");
         draft = scenario.Draft;
-        Check(draft.Apps.Single().Action == PackageAction.Online && draft.Apps.Single().Target.Id == "example" &&
+        Check(draft.Apps.Single().Target.Id == "example" &&
             draft.Updates.Single().Kb == "KB54321", "Combined check did not select exactly the standard updates.");
         Check(!draft.LicenseApproved && !draft.BackupConfirmed && !draft.AdvancedApproved &&
-            !draft.SqlApproved && !draft.AllowAdoption && draft.RestartUtc == 0, "Scan granted or retained consent.");
+            !draft.SqlApproved && draft.RestartUtc == 0, "Scan granted or retained consent.");
 
         scenario.WindowsUnavailable = true;
         scenario.PartialLookup = true;
@@ -172,7 +176,7 @@ internal static class Program
         Check(Summary().Contains("WSUS non disponibile") && Summary().Contains("Ricerche non riuscite"),
             "Partial check did not surface source and product failures.");
         Click("Anteprima");
-        Check(scenario.Draft.Updates.Count == 0 && scenario.Draft.Apps.Single().Action == PackageAction.Online,
+        Check(scenario.Draft.Updates.Count == 0 && scenario.Draft.Apps.Single().Target.Id == "example",
             "Unavailable Windows source retained old patches or suppressed applications.");
 
         scenario.WindowsUnavailable = false;
@@ -182,8 +186,8 @@ internal static class Program
         Check(Summary().Contains("Servizio del produttore non disponibile") && !Summary().Contains("WSUS non disponibile"),
             "Application failure or Windows recovery missing from the summary.");
         Click("Anteprima");
-        Check(scenario.Draft.Apps.Count == 0 && scenario.Draft.Updates.Single().Kb == "KB54321" &&
-            scenario.ArchiveChecks == 1, "Online failure reused stale offers or switched to an archive.");
+        Check(scenario.Draft.Apps.Count == 0 && scenario.Draft.Updates.Single().Kb == "KB54321",
+            "Online failure reused stale offers or suppressed Windows updates.");
         scenario.WindowsUnavailable = true;
         Click("Server");
         Click("Cerca aggiornamenti");
@@ -197,11 +201,8 @@ internal static class Program
         Click("Seleziona standard visibili");
         Click("Rivedi piano");
         Click("Anteprima");
-        Check(scenario.Draft.Apps.Single().Action == PackageAction.Online, "Online-only selection included advanced offers.");
+        Check(scenario.Draft.Apps.Single().Target.Id == "example", "Online-only selection included advanced offers.");
 
-        Click("Archivio pacchetti");
-        VerifyGuide();
-        Check(Grid().RowCount == 1, "Archive was not loaded.");
         Click("Cronologia");
         VerifyGuide();
         Click("Carica cronologia");
@@ -209,9 +210,6 @@ internal static class Program
         Visible(form).OfType<CheckBox>().Single().Checked = true;
         Check(Grid().RowCount == 1 && Grid().Rows[0].Cells[1].Value.Equals("Altro aggiornamento"),
             "Definition update filter did not isolate KB2267602.");
-        Click("Catalogo");
-        VerifyGuide();
-        Check(Visible(form).OfType<DataGridView>().Count(g => g.RowCount > 0) == 1, "Product catalog did not load.");
 
         Click("Server");
         Click("Aggiorna dati");

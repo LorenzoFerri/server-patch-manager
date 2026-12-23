@@ -21,8 +21,6 @@ internal sealed class MaintenancePlan
     private readonly CheckBox backup = Ui.Check("Ho verificato il backup e la possibilità di ripristinare il server.");
     private readonly CheckBox sql = Ui.Check("Autorizzo gli aggiornamenti SQL e il fermo dei database.");
     private readonly CheckBox advanced = Ui.Check("Approvo le modifiche avanzate alle applicazioni selezionate.");
-    private readonly CheckBox adoption = Ui.Check("Affido a Chocolatey la gestione delle installazioni selezionate.");
-    private readonly CheckBox missing = Ui.Check("Procedi anche se mancano pacchetti delle versioni precedenti.");
     private readonly CheckBox rdp = Ui.Check("Consenti sessioni RDP disconnesse. Rischio di perdere dati non salvati.");
     private readonly CheckBox hv = Ui.Check("Autorizzo l’intervento su questo host Hyper-V.");
     private readonly CheckBox guests = Ui.Check("Accetto lo stato indicato delle VM per l’intervento senza riavvio.");
@@ -48,7 +46,7 @@ internal sealed class MaintenancePlan
             counts, summary, Ui.Heading("Intervento in ora locale del server"), schedule,
             Ui.Row(Ui.Caption("Inizio"), start, Ui.Caption("Fine"), end),
             Ui.Row(restart, reboot), early,
-            Ui.Heading("Autorizzazioni dell’operatore"), backup, sql, advanced, adoption, missing,
+            Ui.Heading("Autorizzazioni dell’operatore"), backup, sql, advanced,
             Ui.Heading("Autorizzazioni per questo server"), rdp, hv, guests, hvRestart, domain, single, coordinate);
         authorize = window.Command("Verifica e autorizza…", () => Review(true), true);
         Content = Ui.Layout(approvals, null, Ui.Row(
@@ -81,7 +79,7 @@ internal sealed class MaintenancePlan
 
     private void Reset()
     {
-        foreach (var flag in new[] { backup, sql, advanced, adoption, missing, restart, hv, guests, hvRestart, domain, single, coordinate, early, rdp })
+        foreach (var flag in new[] { backup, sql, advanced, restart, hv, guests, hvRestart, domain, single, coordinate, early, rdp })
             flag.Checked = false;
         var apps = window.Selection.Apps.Selected;
         var patches = window.Selection.Patches.Selected;
@@ -89,8 +87,6 @@ internal sealed class MaintenancePlan
         counts.Text = $"Selezione    Windows Update {patches.Count}    /    Applicazioni {apps.Count}";
         sql.Visible = patches.Any(p => p.Sql);
         advanced.Visible = apps.Any(r => r.App.Advanced);
-        adoption.Visible = apps.Any(r => r.Offer.Action == PackageAction.Adopt);
-        missing.Visible = apps.Any(r => r.Offer.AllowMissing);
         Toggle();
     }
 
@@ -123,8 +119,6 @@ internal sealed class MaintenancePlan
             BackupConfirmed = backup.Checked,
             SqlApproved = sql.Checked,
             AdvancedApproved = advanced.Checked,
-            AllowAdoption = adoption.Checked,
-            AllowMissing = missing.Checked,
             AllowDisconnected = rdp.Checked,
             AllowHyperV = hv.Checked,
             AllowRunningGuests = guests.Checked,

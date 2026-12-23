@@ -28,29 +28,20 @@ internal static class Program
             // .NET 4.6.2 on older servers can default to TLS 1.0. Respect OS defaults on modern hosts.
             if ((int)ServicePointManager.SecurityProtocol != 0)
                 ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
-            bool provision = args.Length == 3 && args[0] == "provision";
-            if (!provision && args.Length > 0 && !(args.Length == 1 && args[0] == "audit") &&
+            if (args.Length > 0 && !(args.Length == 1 && args[0] == "audit") &&
                 !(args.Length == 2 && args[0] is "run" or "boot" or "restart" or "show")) return 2;
 
             var clock = new SystemClock();
             var store = new FileStore(StoreDirectory.OpenMachine());
             var host = new WindowsHost();
             var updates = new WindowsUpdates();
-            var inventory = new WindowsInventory(() => store.ReadSettings().Mappings);
-            var runner = new ChocolateyRunner();
-            var packages = new ChocolateyPackages(runner, inventory);
+            var inventory = new WindowsInventory();
             using var online = new OnlineUpdates(inventory, store.Root);
-            var feed = new FeedArchive(store, runner);
-            if (provision)
-            {
-                Deployment.ProvisionAsync(store, feed, args[1], args[2]).GetAwaiter().GetResult();
-                return 0;
-            }
             var scheduler = new WindowsScheduler(store.Root);
             var reports = new Reports(store.Root);
             var journal = new JobJournal(store, reports, clock);
-            var maintenance = new Maintenance(store, clock, host, new HostReadiness(), scheduler, packages,
-                updates, feed, inventory, journal, online);
+            var maintenance = new Maintenance(store, clock, host, new HostReadiness(), scheduler, updates,
+                inventory, journal, online);
             if (args.Length == 2 && args[0] != "show")
             {
                 var job = Task.Run(() => maintenance.WorkerAsync(args[0], args[1])).GetAwaiter().GetResult();
@@ -63,7 +54,7 @@ internal static class Program
             if (args.Length == 1)
                 return inspection.AuditAsync().GetAwaiter().GetResult().Phase == Phase.Completed ? 0 : 1;
 
-            var catalog = new ApplicationCatalog(inventory, packages, feed, online);
+            var catalog = new ApplicationCatalog(inventory, online);
             var library = new SoftwareLibrary(store, catalog, journal);
             var service = new ConsoleService(inspection, library, maintenance, store, reports, logs, logs);
 

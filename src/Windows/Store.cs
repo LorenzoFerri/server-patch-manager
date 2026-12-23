@@ -83,8 +83,7 @@ public sealed class FileStore : IStore
         StoreJson.Commit(settingsFile, stream => StoreJson.Write(stream, settings));
     }
 
-    // Only portable preferences cross the machine boundary. The feed, its source and
-    // version approval history remain under the control of the destination operator.
+    // The profile carries timing, disk reserve and exclusions. Version policies stay on this server.
     public Settings ImportSettings(string path)
     {
         var profile = StoreJson.Read<PortableProfile>(path, false, ProfileLimit);
@@ -97,8 +96,6 @@ public sealed class FileStore : IStore
         settings.RestartAfterMinutes = profile.RestartAfterMinutes;
         settings.GraceMinutes = profile.GraceMinutes;
         settings.Exclusions = profile.Exclusions;
-        settings.Mappings = profile.Mappings;
-        settings.Associations = profile.Associations;
         Input.Validate(settings);
         return settings;
     }
@@ -115,9 +112,7 @@ public sealed class FileStore : IStore
             WindowMinutes = settings.WindowMinutes,
             RestartAfterMinutes = settings.RestartAfterMinutes,
             GraceMinutes = settings.GraceMinutes,
-            Exclusions = settings.Exclusions,
-            Mappings = settings.Mappings,
-            Associations = settings.Associations
+            Exclusions = settings.Exclusions
         };
         StoreJson.ExportNew(path, stream => StoreJson.Write(stream, profile, ProfileLimit));
     }
@@ -158,8 +153,6 @@ public sealed class FileStore : IStore
         [DataMember(IsRequired = true)] public int RestartAfterMinutes;
         [DataMember(IsRequired = true)] public int GraceMinutes;
         [DataMember(IsRequired = true)] public List<string> Exclusions;
-        [DataMember(IsRequired = true)] public Dictionary<string, string> Mappings;
-        [DataMember(IsRequired = true)] public Dictionary<string, string> Associations;
     }
 }
 

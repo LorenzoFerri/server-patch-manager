@@ -11,198 +11,173 @@ namespace ServerPatch.Tests;
 internal static class ApplicationCatalogTests
 {
     private const string Chrome = "spm.googlechrome.x64.msi";
-    private const string Source = "https://packages.example.org/choco/";
 
-    private static PackageInfo Package(string version, string id = Chrome) => new()
+    private static AppInfo Installed(string id = Chrome)
     {
-        Id = id, Version = version, Source = "approved",
-        FileName = $"{id}.{version}.nupkg", Hash = new string('b', 64)
+        var app = Products.Catalog().Single(a => a.PackageId == id);
+        app.Key = "HKLM:" + id;
+        app.Version = "120.0";
+        return app;
+    }
+
+    private static PackageInfo Package(AppInfo app) => new()
+    {
+        Id = app.PackageId, Version = "128.0", CatalogVersion = "128.0.1", Hash = new string('A', 64),
+        Source = "https://publisher.example.org/setup." + app.Installer, FileName = "installer." + app.Installer
     };
 
-    private sealed class Machine : IInventory, IFeed, IPackages, IOnlineUpdates
+    private sealed class Machine : IInventory, IOnlineUpdates, IProgress<ProgressEvent>
     {
-        public readonly Settings Settings = new() { OnlineSource = Source };
+        public readonly Settings Settings = new();
         public readonly List<AppInfo> Apps = new();
-        public readonly List<PackageInfo> Managed = new();
         public readonly List<string> Queries = new();
-        public readonly FeedSnapshot Archive = new() { Path = "approved", Hash = new string('a', 64) };
-        public bool MissingCli, InvalidFeed;
+        public readonly List<int> Progress = new();
         public readonly ApplicationCatalog Catalog;
-        public Machine() => Catalog = new ApplicationCatalog(this, this, this, this);
+        public Func<AppInfo, PackageInfo> Lookup = Package;
+
+        public Machine() => Catalog = new ApplicationCatalog(this, this);
         public List<AppInfo> Read() => Apps;
-        public FeedSnapshot Current(string cachePath) =>
-            InvalidFeed ? throw new InvalidDataException("Modified package.") : Archive;
+        public void Report(ProgressEvent step) => Progress.Add(step.Percent);
 
-        public Task<List<PackageInfo>> ListAsync(string source, bool installed, string query, CancellationToken token)
-        {
-            if (MissingCli) throw new FileNotFoundException();
-            if (installed) return Task.FromResult(Managed);
-            Check.Equal(Source, source, "Use the configured HTTPS source");
-            Queries.Add(query);
-            return Task.FromResult(new List<PackageInfo>
-            {
-                Package("200.0", query), Package("202.0-rc", query),
-                Package("300.0", query + ".extras"), Package("99.9", query)
-            });
-        }
-
-        public bool CatalogUnavailable;
         public Task<PackageInfo> FindAsync(AppInfo app, CancellationToken token)
         {
-            if (CatalogUnavailable) throw new IOException("Catalog unavailable.");
-            return Task.FromResult(new PackageInfo
-            {
-                Id = app.PackageId, Version = "128.0", CatalogVersion = "128.0", Hash = new string('a', 64),
-                Source = "https://dl.google.com/test.exe", FileName = "installer." + app.Installer
-            });
+            Queries.Add(app.PackageId);
+            return Task.FromResult(Lookup(app));
         }
+
         public Task ValidateAsync(AppChange app, CancellationToken token) => throw new NotSupportedException();
         public Task<ItemResult> ApplyAsync(AppChange app, Action<ProgressEvent> progress, Action beforeInstall) =>
             throw new NotSupportedException();
 
-        public Task<FeedSnapshot> ExecuteAsync(FeedRequest request, Settings settings, List<AppInfo> inventory,
-            Action<ProgressEvent> progress, CancellationToken token) => throw new NotSupportedException();
-        public Task ValidateAsync(AppChange change, string source, CancellationToken token) => throw new NotSupportedException();
-        public Task<ItemResult> ApplyAsync(AppChange change, string source, Action<ProgressEvent> progress) =>
-            throw new NotSupportedException();
-
-        public Task<List<AppRow>> Discover(bool online = false) =>
-            Catalog.DiscoverAsync(Settings, online, null, CancellationToken.None);
-
-        public AppInfo AddChrome()
-        {
-            var app = Products.Catalog().Single(x => x.PackageId == Chrome);
-            app.Key = "HKLM:32:browser";
-            app.Version = "120.0";
-            app.Installer = "exe";
-            Apps.Add(app);
-            return app;
-        }
+        public Task<List<AppRow>> Discover(CancellationToken token = default) =>
+            Catalog.DiscoverAsync(Settings, this, token);
     }
 
     public static async Task Run()
     {
+        await Discovery();
+        await Failures();
+        await Policies();
+        ValidateChanges();
+    }
+
+    private static async Task Discovery()
+    {
         var machine = new Machine();
-        var catalog = machine.Catalog;
+        Check.Equal(0, (await machine.Discover()).Count, "Empty inventory");
+        var browser = Installed();
+        var zip = Installed("spm.7zip.x86.exe");
+        var user = Installed();
+        user.PerUser = true;
+        machine.Apps.AddRange(new[] { browser, zip, user, Installed("spm.pdfcreator.x86.msi"),
+            new AppInfo { Note = "Unidentified" } });
+
+        var rows = await machine.Discover();
+        Check.True(machine.Queries.SequenceEqual(new[] { Chrome, zip.PackageId }),
+            "Only supported machine products reach the publisher catalog");
+        Check.Equal(100, machine.Progress.Last(), "Report completion");
+        Check.Equal(5, rows.Count, "Preserve all inventory rows");
+        Check.True(rows[0].Offer.Before == browser && rows[0].Offer.Target.Id == Chrome, "Keep the selected variant");
+        Check.Equal("128.0", rows[0].Available, "Show the installed product version from the offer");
+        Check.Equal("128.0.1", rows[0].Offer.Target.CatalogVersion, "Keep the exact catalog release for verification");
+        Check.Equal("installer.exe", rows[1].Offer.Target.FileName, "x86 executable offer");
+        Check.True(rows.Skip(2).All(r => r.Offer == null && !r.LookupFailed), "Inventory-only products");
+        Check.Equal("Unidentified", rows.Last().Status, "Preserve the inventory diagnostic");
+
+        browser.Version = "128.0.0";
+        zip.Version = "129.0";
+        Check.True((await machine.Discover()).All(r => r.Offer == null), "No reinstall or downgrade");
+    }
+
+    private static async Task Failures()
+    {
+        var machine = new Machine { Apps = { Installed(), Installed("spm.7zip.x86.exe") } };
+        foreach (var error in new Exception[] { new IOException("Network failure"), new TimeoutException(),
+            new InvalidDataException(), new NotSupportedException("Unavailable for this OS") })
+        {
+            machine.Lookup = app => app.PackageId == Chrome ? throw error : Package(app);
+            var rows = await machine.Discover();
+            Check.True(rows[0].Offer == null && rows[0].Status.Contains(error.Message), "Explain a missing offer");
+            Check.Equal(error is not NotSupportedException, rows[0].LookupFailed, "Distinguish failure from unsupported");
+            Check.True(rows[1].Offer != null, "A product-specific failure does not hide other updates");
+        }
+
+        machine.Queries.Clear();
+        Check.Throws<OperationCanceledException>(() => machine.Discover(new CancellationToken(true)).GetAwaiter().GetResult(),
+            "Reject a cancelled search before querying");
+        Check.Equal(0, machine.Queries.Count, "Cancelled search sends no requests");
+        using var stop = new CancellationTokenSource();
+        machine.Lookup = app => { stop.Cancel(); return Package(app); };
+        Check.Throws<OperationCanceledException>(() => machine.Discover(stop.Token).GetAwaiter().GetResult(),
+            "Stop a search in progress");
+        Check.Equal(1, machine.Queries.Count, "Cancellation prevents the next lookup");
+    }
+
+    private static async Task Policies()
+    {
+        var browser = Installed();
+        var machine = new Machine { Apps = { browser } };
         var settings = machine.Settings;
-        var browser = machine.AddChrome();
-        var archive = machine.Archive;
-        archive.Packages.AddRange(new[] { Package("122.0"), Package("121.0"), Package("500.0", "other") });
-        var row = (await machine.Discover()).Single();
-        Check.Equal(PackageAction.Adopt, row.Offer.Action, "An untracked Windows installation requires adoption");
-        Check.True(row.Offer.AllowMissing, "Missing previous version requires approval");
-        Check.Equal("122.0", row.Available, "Highest compatible approved package");
-        Check.Equal(0, machine.Queries.Count, "Local discovery must stay offline");
-        archive.Packages.Add(Package("120.0.0"));
-        Check.Throws<InvalidOperationException>(() => ApplicationCatalog.ValidateTarget(settings, row.Offer, archive),
-            "Changed previous version availability invalidates approval");
-
-        machine.Managed.Add(Package("120.0.0", Chrome.ToUpperInvariant()));
-        row = (await machine.Discover()).Single();
-        Check.Equal(PackageAction.Update, row.Offer.Action, "Matching installed Chocolatey package");
-        Check.True(!row.Offer.AllowMissing, "Previous version exists");
-        Check.Equal("122.0", row.Offer.Target.Version, "Local discovery remains bound to the archive");
-
-        var change = row.Offer;
-        void Validate() => ApplicationCatalog.ValidateTarget(settings, change, archive);
+        var offer = (await machine.Discover()).Single().Offer;
+        void Validate() => ApplicationCatalog.ValidateTarget(settings, offer);
+        void Set(RuleAction action) => machine.Catalog.SetPolicy(settings, browser, action);
         Validate();
-        change.Target = Package("122.0");
-        change.Target.Hash = new string('c', 64);
-        Check.Throws<InvalidOperationException>(Validate, "Different package digest");
-        change.Target = Package("122.0");
-        change.Target.Source = Source;
-        Check.Throws<InvalidOperationException>(Validate, "Different package source");
-        change.Target = Package("122.0");
-        change.Target.FileName = "other.nupkg";
-        Check.Throws<InvalidOperationException>(Validate, "Different package file");
-        change.Target = Package("123.0");
-        Check.Throws<InvalidOperationException>(Validate, "Unapproved version");
-        change.Target = Package("120.0.0");
-        Check.Throws<InvalidOperationException>(Validate, "No reinstall");
-        change.Target = Package("122.0");
-        browser.PerUser = true;
-        Check.Throws<InvalidOperationException>(Validate, "Per-user installation");
-        browser.PerUser = false;
-        browser.Architecture = "x86";
-        Check.Throws<InvalidOperationException>(Validate, "Architecture mismatch");
-        browser.Architecture = "x64";
-        settings.Mappings[Chrome] = "approved.chrome";
-        Check.Throws<InvalidOperationException>(Validate, "Stale package mapping");
-        settings.Mappings.Clear();
-
+        machine.Queries.Clear();
         foreach (var exclusion in new[] { Chrome, browser.ProductId })
         {
             settings.Exclusions.Add(exclusion.ToUpperInvariant());
-            Check.Throws<InvalidOperationException>(Validate, "Excluded application");
-            Check.True((await machine.Discover()).Single().Offer == null, "Excluded from discovery");
+            Check.Throws<InvalidOperationException>(Validate, "Reject newly excluded applications");
+            Check.True((await machine.Discover()).Single().Offer == null, "No offer for an exclusion");
             settings.Exclusions.Clear();
         }
-
-        settings.Policies[Chrome.ToUpperInvariant()] = new Policy { Bad = { "122.0.0" } };
-        Check.Throws<InvalidOperationException>(Validate, "Suspended target version");
-        Check.True((await machine.Discover()).Single().Offer == null, "No substitution for a blocked target");
-        settings.Policies.Values.Single().Bad.Clear();
-        catalog.SetPolicy(settings, browser, RuleAction.Suspend);
-        Check.Throws<InvalidOperationException>(Validate, "Application on hold");
-        catalog.SetPolicy(settings, browser, RuleAction.Resume);
+        Set(RuleAction.Suspend);
+        Check.Throws<InvalidOperationException>(Validate, "Reject newly suspended applications");
+        Check.True((await machine.Discover()).Single().Offer == null, "No offer during a hold");
+        Check.Equal(0, machine.Queries.Count, "No online lookup for excluded or suspended products");
+        Set(RuleAction.Resume);
         Check.Equal("120.0", settings.Policies[Chrome].Bad.Single(), "Resume retains a rejected version");
-        catalog.SetPolicy(settings, browser, RuleAction.Confirm);
+        Set(RuleAction.Confirm);
         Check.Equal("120.0", (await machine.Discover()).Single().Good, "Confirmed version visible");
         Check.Equal(0, settings.Policies[Chrome].Bad.Count, "Confirmation removes the suspension");
         Validate();
 
-        machine.Managed[0].Version = "121.0";
-        Check.True((await machine.Discover()).Single().Offer == null, "Disagreement is not adoption");
-        machine.Managed[0] = Package("120.0", browser.UpstreamId);
-        Check.True((await machine.Discover()).Single().Offer == null, "Do not adopt an installation under two package IDs");
-        machine.Managed.Clear();
-        machine.InvalidFeed = true;
-        Check.True((await machine.Discover()).Single().Offer == null, "Do not replace a broken archive with an online offer");
-        machine.InvalidFeed = false;
-        machine.MissingCli = true;
-        row = (await machine.Discover()).Single();
-        Check.True(row.Offer == null && row.Status.Contains("Chocolatey non disponibile"), "Inventory without Chocolatey");
-        Check.Throws<OperationCanceledException>(() => catalog.DiscoverAsync(settings, false, null,
-            new CancellationToken(true)).GetAwaiter().GetResult(), "Cancelled discovery");
-        settings.OnlineSource = "";
-        machine.InvalidFeed = true;
-        var direct = (await machine.Discover(true)).Single();
-        Check.Equal(PackageAction.Online, direct.Offer.Action, "No technician, source, CLI or archive for online updates");
-        Check.Equal(0, machine.Queries.Count, "No Chocolatey lookup for online offers");
-        ApplicationCatalog.ValidateTarget(settings, direct.Offer, null);
-        direct.Offer.Target.Hash = "";
-        Check.Throws<InvalidOperationException>(() => ApplicationCatalog.ValidateTarget(settings, direct.Offer, null),
-            "Missing online digest");
-        settings.Policies[Chrome].Hold = true;
-        Check.True((await machine.Discover(true)).Single().Offer == null, "Hold applies to online discovery");
-        settings.Policies[Chrome].Hold = false;
-        machine.CatalogUnavailable = true;
-        var unavailable = (await machine.Discover(true)).Single();
-        Check.True(unavailable.LookupFailed && unavailable.Offer == null, "Surface failed catalog access");
-        await Associations();
+        settings.Policies.Clear();
+        settings.Policies[Chrome.ToUpperInvariant()] = new Policy { Bad = { "128.0.0" } };
+        Check.Throws<InvalidOperationException>(Validate, "Reject equivalent blocked versions");
+        Check.True((await machine.Discover()).Single().Offer == null, "Do not substitute a blocked release");
+        machine.Apps[0] = Installed();
+        machine.Apps[0].Version = "121.0";
+        Check.Throws<InvalidOperationException>(() => Set(RuleAction.Confirm), "Policy edits need fresh inventory");
     }
 
-    private static async Task Associations()
+    private static void ValidateChanges()
     {
-        var machine = new Machine();
-        var settings = machine.Settings;
-        var app = new AppInfo { Key = "HKLM:32:Python311", Publisher = "PSF", Name = "Python", Version = "3.11" };
-        var other = new AppInfo { Key = "HKLM:32:Python312", Publisher = "PSF", Name = "Python", Version = "3.12" };
-        machine.Apps.AddRange(new[] { app, other });
-        machine.Catalog.Associate(settings, app, "python311");
-        machine.Archive.Packages.Add(Package("4.0", "python311"));
-        var rows = await machine.Discover(true);
-        Check.Equal("python311", machine.Queries.Single(), "Monitoring uses the manual ID");
-        Check.True(rows[0].Offer == null && rows[0].Available == "200.0", "Association is informational only");
-        Check.Equal("", rows[1].Association, "Other versions have distinct registration keys");
-        app.Publisher = "Another publisher";
-        Check.Equal("", (await machine.Discover())[0].Association, "A different publisher cannot inherit an association");
-        app.Publisher = "PSF";
-        machine.Catalog.Associate(settings, app, "");
-        Check.Equal(0, settings.Associations.Count, "Removing an association");
-        Check.Throws<ArgumentException>(() => machine.Catalog.Associate(settings, app, "--all"),
-            "Invalid monitoring ID");
-        Check.Throws<InvalidOperationException>(() => machine.Catalog.Associate(settings, machine.AddChrome(), "other"),
-            "Approved profiles cannot be redirected");
+        void Reject(Action<AppChange> mutate, string reason)
+        {
+            var app = Installed();
+            var change = new AppChange { Before = app, Target = Package(app) };
+            mutate(change);
+            Check.Throws<InvalidOperationException>(() => ApplicationCatalog.ValidateTarget(new Settings(), change), reason);
+        }
+
+        Reject(c => c.Before.PerUser = true, "Per-user installation");
+        Reject(c => c.Before.Key = "", "Missing registry key");
+        Reject(c => c.Before.LocalOnly = true, "Product requires manual handling");
+        Reject(c => c.Before.ProductId = "7zip", "Product mismatch");
+        Reject(c => c.Before.Architecture = "x86", "Architecture mismatch");
+        Reject(c => c.Before.Channel = "beta", "Channel mismatch");
+        Reject(c => c.Before.Locale = "it", "Language mismatch");
+        Reject(c => c.Before.Installer = "exe", "Installer format mismatch");
+        Reject(c => c.Before.Advanced = true, "Changed approval level");
+        Reject(c => c.Target.Id = "spm.googlechrome.x86.msi", "Wrong target variant");
+        Reject(c => c.Target.Hash = new string('z', 64), "Non-hexadecimal digest");
+        Reject(c => c.Target.Hash = "", "Missing digest");
+        Reject(c => c.Target.CatalogVersion = "128.0-rc", "Unstable catalog version");
+        Reject(c => c.Target.FileName = "../installer.msi", "Unexpected installer filename");
+        Reject(c => c.Target.Version = "120.0.0", "Reinstallation");
+        Reject(c => c.Target.Version = "119.0", "Downgrade");
+        foreach (var url in new[] { "http://example.org/file.msi", "https://user@example.org/file.msi",
+            "https://example.org:8443/file.msi", "https://example.org/file.msi#fragment", "file:///installer.msi" })
+            Reject(c => c.Target.Source = url, "Untrusted installer URL");
     }
 }

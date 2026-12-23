@@ -11,7 +11,6 @@ internal sealed class Inventory
 {
     private readonly MainWindow window;
     private readonly ItemTable<UpdateEvent> events = new("Cronologia di Windows Update");
-    private bool online = true;
     private string windowsResult, appsResult;
     private bool windowsFailed, appsFailed;
     public string ScanSummary => string.Join(Environment.NewLine,
@@ -39,18 +38,16 @@ internal sealed class Inventory
         Apps.Column("Applicazione", 185, r => r.App.Name).Column("Installata", 94, r => r.App.Version, version: true)
             .Column("Disponibile", 108, r => r.Available, version: true).Column("Arch.", 65, r => Architecture(r.App))
             .Column("Stato", 190, r => r.Status).Column("Produttore", 125, r => r.App.Publisher)
-            .Column("Confermata", 112, r => r.Good, version: true).Column("ID monitorato", 125, r => r.Association);
+            .Column("Confermata", 112, r => r.Good, version: true);
         Apps.Activated += AppDetail;
         Applications = Ui.Layout(Apps, Ui.Row(
-            window.Command("Cerca online", () => Discover(true), true, true),
+            window.Command("Cerca online", () => Discover(), true, true),
             Ui.Button("Seleziona standard visibili", () => Apps.CheckVisible(Standard)),
             Ui.Button("Deseleziona tutto", Apps.UncheckAll), Ui.Button("Dettagli", AppDetail),
             Ui.Button("Rivedi piano", () => window.ShowPage(Page.Plan))),
-            Ui.Row(window.Command("Cerca nell’archivio", () => Discover(false), cancellable: true),
-                window.Command("Conferma versione", () => Rule(RuleAction.Confirm)),
+            Ui.Row(window.Command("Conferma versione", () => Rule(RuleAction.Confirm)),
                 window.Command("Sospendi versione", () => Rule(RuleAction.Suspend)),
-                window.Command("Riprendi aggiornamenti", () => Rule(RuleAction.Resume)),
-                window.Command("Associa ID", Associate)));
+                window.Command("Riprendi aggiornamenti", () => Rule(RuleAction.Resume))));
 
         events.Column("Ora locale", 145, e => Summary.When(e.Utc)).Column("Aggiornamento", 285, e => e.Title)
             .Column("Operazione", 132, e => DisplayText.Operation(e.Operation)).Column("Esito", 125, e => DisplayText.Result(e.Result))
@@ -83,9 +80,7 @@ internal sealed class Inventory
         Patches.LoadRows(Array.Empty<Patch>());
     }
 
-    private static bool Standard(AppRow row) =>
-        !row.App.Advanced && !row.App.LocalOnly && !row.Offer.AllowMissing &&
-        row.Offer.Action is PackageAction.Online or PackageAction.Update;
+    private static bool Standard(AppRow row) => !row.App.Advanced && !row.App.LocalOnly;
 
     public async Task CheckAll()
     {
@@ -93,12 +88,12 @@ internal sealed class Inventory
         Patches.ClearFilter();
         Apps.ClearFilter();
         var windows = Scan(combined: true);
-        await Discover(true, combined: true);
+        await Discover(combined: true);
         if (!windows.IsCompleted)
             window.Progress.Report(new ProgressEvent { Stage = "Windows Update", Message = "Verifica dell’origine configurata" });
         await windows;
         Patches.CheckVisible(p => !p.Sql && !p.Exclusive);
-        Apps.CheckVisible(r => r.Offer.Action == PackageAction.Online && Standard(r));
+        Apps.CheckVisible(Standard);
         window.ShowPage(Page.Plan);
     }
 
@@ -121,14 +116,13 @@ internal sealed class Inventory
         windowsResult = $"Windows Update    Installabili {eligible} (di cui SQL o esclusivi {separate})    Bloccati {patches.Count - eligible}";
     }
 
-    private async Task Discover(bool checkOnline, bool combined = false)
+    private async Task Discover(bool combined = false)
     {
-        online = checkOnline;
         appsResult = null;
         appsFailed = false;
         Apps.LoadRows(Array.Empty<AppRow>());
         List<AppRow> rows;
-        try { rows = await window.Service.AppsAsync(online, window.Progress, window.Token); }
+        try { rows = await window.Service.AppsAsync(window.Progress, window.Token); }
         catch (Exception ex) when (combined && ex is not OutOfMemoryException)
         {
             appsFailed = true;
@@ -138,9 +132,8 @@ internal sealed class Inventory
         Apps.LoadRows(rows);
         int failed = rows.Count(r => r.LookupFailed);
         appsFailed = failed > 0;
-        string source = online ? "Applicazioni" : "Archivio Chocolatey";
         var offered = rows.Where(r => r.Offer != null && !r.LookupFailed).ToList();
-        appsResult = $"{source}    Disponibili {offered.Count} (di cui avanzati {offered.Count(r => r.App.Advanced)})    App rilevate {rows.Count}";
+        appsResult = $"Applicazioni    Disponibili {offered.Count} (di cui avanzati {offered.Count(r => r.App.Advanced)})    App rilevate {rows.Count}";
         if (appsFailed) appsResult += $"\nRicerche non riuscite    {failed}. Vedi i dettagli in Applicazioni.";
     }
 
@@ -158,17 +151,7 @@ internal sealed class Inventory
         if (!Dialogs.Review(window, $"{label} · {app.Name}",
             $"{message}\n\nPacchetto    {app.PackageId}\nVersione installata    {app.Version}", label)) return;
         await window.Service.SetPolicyAsync(app, action);
-        await Discover(online);
-    }
-
-    private async Task Associate()
-    {
-        var row = Apps.RequireRow();
-        string id = Dialogs.Prompt(window, $"Associa un ID a {row.App.Name}",
-            "ID Chocolatey per il solo monitoraggio. Lascia vuoto per rimuovere l’associazione.", row.Association);
-        if (id == null) return;
-        await window.Service.AssociateAsync(row.App, id);
-        await Discover(online);
+        await Discover();
     }
 
     private void AppDetail()
@@ -195,8 +178,6 @@ internal sealed class Inventory
         Field("Formato", a.Installer.ToUpperInvariant());
         Field("Prodotto", a.ProductId);
         Field("Pacchetto", a.PackageId);
-        Field("ID originale", a.UpstreamId);
-        Field("ID monitorato", row.Association);
         if (a.ProductId != "") Field("Aggiornamento avanzato", DisplayText.YesNo(a.Advanced));
         if (row.Offer != null) details.Add("\n" + Summary.Change(row.Offer));
         Dialogs.Review(window, a.Name, string.Join("\n", details));

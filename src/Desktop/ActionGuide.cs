@@ -74,7 +74,7 @@ internal sealed class ActionGuide : Panel
         }
     }
 
-    // Small desktops need the full content width, especially the two catalog grids.
+    // On small desktops keep the full width available for tables.
     public void Fit(Size area)
     {
         if (!Visible || area.Width < 200 || area.Height < 100) return;
@@ -140,8 +140,8 @@ internal sealed class ActionGuide : Panel
             new Entry("Verifica Acronis", "Controlla il backup con un rapporto JSON o tramite API. Verifica a parte la possibilità di ripristino."),
             new Entry("Genera rapporto", "Salva l’inventario e gli aggiornamenti Windows disponibili nella sezione Sessioni."),
             new Entry("Impostazioni", "Imposta orari, spazio libero minimo ed esclusioni per questo server."),
-            new Entry("Importa profilo", "Sostituisce le preferenze e le associazioni con quelle del file JSON dopo la conferma."),
-            new Entry("Esporta profilo", "Salva in un file JSON le preferenze e le associazioni riutilizzabili."),
+            new Entry("Importa profilo", "Dopo la conferma applica i parametri di manutenzione e le esclusioni del file JSON."),
+            new Entry("Esporta profilo", "Salva i parametri di manutenzione e le esclusioni in un file JSON."),
             new Entry("Interventi in sospeso", "Apre la prima sessione da completare. Il numero indica quante richiedono attenzione.")
         },
         Page.Windows => new[]
@@ -157,28 +157,16 @@ internal sealed class ActionGuide : Panel
             new Entry("Cerca online", "Confronta le versioni installate con il catalogo WinGet e propone gli aggiornamenti compatibili."),
             new Entry("Seleziona standard visibili", "Seleziona le proposte standard visibili. Le operazioni avanzate richiedono una scelta esplicita."),
             new Entry("Deseleziona tutto", "Toglie le spunte da tutte le applicazioni, comprese quelle nascoste."),
-            new Entry("Dettagli", "Mostra versione, architettura e motivo della scelta. Per le offerte online indica origine e impronta SHA-256."),
+            new Entry("Dettagli", "Mostra versione, architettura e motivo della scelta. Per gli aggiornamenti indica origine e impronta SHA-256."),
             new Entry("Rivedi piano", "Mostra insieme le applicazioni e le patch Windows selezionate."),
-            new Entry("Cerca nell’archivio", "Confronta le applicazioni con i pacchetti Chocolatey già presenti nell’archivio locale."),
             new Entry("Conferma versione", "Registra la versione installata come verificata e riattiva gli aggiornamenti."),
             new Entry("Sospendi versione", "Blocca la versione segnalata e sospende gli aggiornamenti del prodotto. La versione installata rimane sul server."),
-            new Entry("Riprendi aggiornamenti", "Riattiva la ricerca delle versioni ammesse dal profilo."),
-            new Entry("Associa ID", "Collega un ID Chocolatey per monitorare le versioni. Lascia vuoto il campo per scollegarlo.")
+            new Entry("Riprendi aggiornamenti", "Riattiva la ricerca delle versioni ammesse dal profilo.")
         },
         Page.Plan => new[]
         {
             new Entry("Anteprima", "Mostra il piano e segnala i controlli ancora necessari. Puoi leggerlo prima di dare qualsiasi autorizzazione."),
             new Entry("Verifica e autorizza…", "Avvia o pianifica il lavoro solo dopo la verifica e la conferma. Il riavvio richiede un consenso a parte.")
-        },
-        Page.Archive => new[]
-        {
-            new Entry("Verifica archivio", "Controlla l’integrità dei pacchetti locali e mostra l’impronta dell’indice."),
-            new Entry("Esamina cartella", "Legge i pacchetti della cartella scelta senza importarli."),
-            new Entry("Importa pacchetti", "Verifica l’impronta dell’indice e chiede conferma prima di aggiungere i pacchetti."),
-            new Entry("Esporta archivio", "Copia i pacchetti e il relativo indice nella cartella scelta."),
-            new Entry("Elimina vecchie versioni", "Propone la pulizia delle copie obsolete. Conserva le due più recenti, quelle installate e confermate e le dipendenze."),
-            new Entry("Cambia unità", "Sceglie dove salvare i prossimi pacchetti. Quelli esistenti restano sull’unità precedente."),
-            new Entry("Dettagli", "Mostra file, dimensioni, origine e impronta SHA-256 del pacchetto selezionato.")
         },
         Page.History => new[]
         {
@@ -187,7 +175,7 @@ internal sealed class ActionGuide : Panel
             new Entry("Annulla azione", "Annulla un intervento o un riavvio ancora in attesa. Le modifiche già applicate restano valide."),
             new Entry("Esamina interruzione", "Dopo i controlli manuali sul server, consente di chiudere una sessione interrotta senza ripetere le installazioni."),
             new Entry("Esporta rapporto", "Copia i dati completi della sessione in una cartella privata."),
-            new Entry("ZIP diagnostico", "Crea un archivio ridotto per l’assistenza. Controllane il contenuto prima di condividerlo.")
+            new Entry("ZIP diagnostico", "Crea un file ZIP ridotto per l’assistenza. Controllane il contenuto prima di condividerlo.")
         },
         Page.Logs => new[]
         {
@@ -199,15 +187,6 @@ internal sealed class ActionGuide : Panel
             new Entry("Carica cronologia", "Legge le operazioni di Windows Update. Puoi nascondere gli aggiornamenti delle definizioni di Defender."),
             new Entry("Dettagli evento", "Spiega l’esito dell’operazione selezionata e mostra il relativo codice."),
             new Entry("Diagnostica riavvio", "Verifica i segnali di riavvio in sospeso senza riavviare il server.")
-        },
-        Page.Catalog => new[]
-        {
-            new Entry("Cerca ID selezionati", "Cerca nella sorgente Chocolatey le versioni degli ID approvati per le varianti spuntate."),
-            new Entry("Cerca ID originali", "Cerca i pacchetti con gli ID originali dei prodotti spuntati."),
-            new Entry("Deseleziona tutto", "Rimuove le spunte dalla tabella dei prodotti, anche sulle righe nascoste."),
-            new Entry("Approva ID", "Associa un pacchetto a una variante precisa. Controlla formato, lingua e architettura prima di confermare."),
-            new Entry("Cerca ID esatto", "Cerca le versioni del pacchetto Chocolatey indicato nel campo ID."),
-            new Entry("Scarica versioni selezionate", "Raccoglie le versioni spuntate nell’archivio locale. Richiede Chocolatey Business o MSP.")
         },
         _ => throw new ArgumentOutOfRangeException(nameof(page))
     };

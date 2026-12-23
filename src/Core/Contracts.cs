@@ -7,8 +7,6 @@ namespace ServerPatch.Core;
 
 public enum Phase { Draft, Scheduled, Running, WaitingRestart, RestartRequested, Verifying, ReviewRequired, Cancelled, Completed, Warnings, Failed }
 public enum RuleAction { Confirm, Suspend, Resume }
-public enum FeedAction { Verify, Import, Export, Collect, Prune, InspectFolder, ChangeVolume }
-public enum PackageAction { Update, Adopt, Online }
 public interface IReadiness { void WaitForServices(Job job); }
 public interface ISessionLogs { string Read(Job job, bool cbs, bool errorsOnly); }
 public interface IEventDetails { string Explain(UpdateEvent item); }
@@ -67,23 +65,11 @@ public interface IOnlineUpdates
     Task ValidateAsync(AppChange change, CancellationToken token);
     Task<ItemResult> ApplyAsync(AppChange change, Action<ProgressEvent> progress, Action beforeInstall);
 }
-public interface IPackages
-{
-    Task<List<PackageInfo>> ListAsync(string source, bool installed, string query, CancellationToken token);
-    Task ValidateAsync(AppChange change, string source, CancellationToken token);
-    Task<ItemResult> ApplyAsync(AppChange change, string source, Action<ProgressEvent> progress);
-}
-public interface IFeed
-{
-    FeedSnapshot Current(string cachePath);
-    Task<FeedSnapshot> ExecuteAsync(FeedRequest request, Settings settings, List<AppInfo> inventory, Action<ProgressEvent> progress, CancellationToken token);
-}
 
 public sealed class HostSnapshot
 {
     public string Host { get; set; } = "";
     public string OS { get; set; } = "";
-    public string ApplicationIssue { get; set; } = "";
     public string BootId { get; set; } = "";
     public string Source { get; set; } = "";
     public string Zone { get; set; } = "";
@@ -135,7 +121,6 @@ public sealed class AppInfo
     public string Installer { get; set; } = "";
     public string ProductId { get; set; } = "";
     public string PackageId { get; set; } = "";
-    public string UpstreamId { get; set; } = "";
     public string Note { get; set; } = "";
     public bool PerUser { get; set; }
     public bool Advanced { get; set; }
@@ -146,8 +131,6 @@ public sealed class AppChange
 {
     public AppInfo Before { get; set; } = new();
     public PackageInfo Target { get; set; } = new();
-    public PackageAction Action { get; set; }
-    public bool AllowMissing { get; set; }
 }
 
 public sealed class PackageInfo
@@ -159,7 +142,6 @@ public sealed class PackageInfo
     public string FileName { get; set; } = "";
     public string Source { get; set; } = "";
     public string Notes { get; set; } = "";
-    public long Size { get; set; }
 }
 
 public sealed class Patch
@@ -232,24 +214,6 @@ public sealed class BackupReport
     public long LastSuccessUtc { get; set; }
 }
 
-public sealed class FeedSnapshot
-{
-    public string Path { get; set; } = "";
-    public string Hash { get; set; } = "";
-    public string Message { get; set; } = "";
-    public List<PackageInfo> Packages { get; set; } = new();
-}
-
-public sealed class FeedRequest
-{
-    public FeedAction Action { get; set; }
-    public string Path { get; set; } = "";
-    public string Hash { get; set; } = "";
-    public string Source { get; set; } = "";
-    public List<PackageInfo> Packages { get; set; } = new();
-    public bool Confirmed { get; set; }
-}
-
 public sealed class Policy
 {
     public string Good { get; set; } = "";
@@ -265,11 +229,7 @@ public sealed class Settings
     public int WindowMinutes { get; set; } = 180;
     public int RestartAfterMinutes { get; set; } = 90;
     public int GraceMinutes { get; set; } = 5;
-    public string CachePath { get; set; } = "";
-    public string OnlineSource { get; set; } = "";
     public List<string> Exclusions { get; set; } = new();
-    public Dictionary<string, string> Mappings { get; set; } = new();
-    public Dictionary<string, string> Associations { get; set; } = new();
     public Dictionary<string, Policy> Policies { get; set; } = new();
 }
 
@@ -279,8 +239,6 @@ public sealed class Job
     public string OperatorSid { get; set; } = "";
     public string Host { get; set; } = "";
     public string EngineHash { get; set; } = "";
-    public string FeedHash { get; set; } = "";
-    public string FeedPath { get; set; } = "";
     public string Status { get; set; } = "";
     public string Domain { get; set; } = "";
     public string Pdc { get; set; } = "";
@@ -301,8 +259,6 @@ public sealed class Job
     public bool SqlApproved { get; set; }
     public bool LicenseApproved { get; set; }
     public bool AdvancedApproved { get; set; }
-    public bool AllowAdoption { get; set; }
-    public bool AllowMissing { get; set; }
     public bool AllowDisconnected { get; set; }
     public bool AllowHyperV { get; set; }
     public bool AllowRunningGuests { get; set; }

@@ -13,16 +13,13 @@ public sealed class AppRow
     public string Status { get; set; } = "";
     public string Available { get; set; } = "";
     public string Good { get; set; } = "";
-    public string Association { get; set; } = "";
 }
 
 public interface IConsoleService
 {
     Task<HostSnapshot> InspectAsync();
     Task<BackupReport> CheckBackupAsync(BackupRequest request, CancellationToken token);
-    Task<List<AppRow>> AppsAsync(bool online, IProgress<ProgressEvent> progress, CancellationToken token);
-    Task<List<AppInfo>> CatalogAsync();
-    Task<List<PackageInfo>> SearchAsync(string id, CancellationToken token);
+    Task<List<AppRow>> AppsAsync(IProgress<ProgressEvent> progress, CancellationToken token);
     Task<List<Patch>> ScanAsync();
     Task<List<UpdateEvent>> UpdateHistoryAsync();
     Task<string> ExplainAsync(UpdateEvent item);
@@ -32,8 +29,6 @@ public interface IConsoleService
     Task ImportSettingsAsync(string path);
     Task ExportSettingsAsync(string path);
     Task SetPolicyAsync(AppInfo app, RuleAction action);
-    Task AssociateAsync(AppInfo app, string id);
-    Task<FeedSnapshot> FeedAsync(FeedRequest request, IProgress<ProgressEvent> progress, CancellationToken token);
     Task<Job> InspectPlanAsync(Job draft);
     Task<Job> PreviewAsync(Job draft);
     Task<Job> SubmitAsync(Job preview);

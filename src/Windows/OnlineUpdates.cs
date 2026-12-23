@@ -14,7 +14,7 @@ using ServerPatch.Core;
 namespace ServerPatch.Windows;
 
 // Read Microsoft community manifests directly. No WinGet client, package source
-// registration, local feed, downloaded scripts or credentials on the target host.
+// registration, downloaded scripts or credentials on the target host.
 public sealed class OnlineUpdates : IOnlineUpdates, IDisposable
 {
     private readonly HttpClient client;
@@ -128,7 +128,7 @@ public sealed class OnlineUpdates : IOnlineUpdates, IDisposable
         var app = change.Before;
         var target = change.Target;
         var id = OnlineRules.Identifier(app, build, os64);
-        if (change.Action != PackageAction.Online || string.IsNullOrEmpty(app.PackageId) ||
+        if (string.IsNullOrEmpty(app.PackageId) ||
             app.PackageId != target.Id || !Versions.Valid(target.Version) ||
             Versions.Compare(target.Version, app.Version) <= 0)
             throw new InvalidOperationException("Aggiornamento online non valido.");

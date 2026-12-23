@@ -26,7 +26,6 @@ internal static class CompatibilityTests
         Profile("unapproved build", 25398, 3, 3, false);
         Profile("client sharing a server build", 26100, 1, 1, false);
 
-        PackageRequirements();
         ItalianLabels();
 
         // Lab's on-disk journal requires a private directory accessible to administrators.
@@ -47,9 +46,6 @@ internal static class CompatibilityTests
         foreach (Phase phase in Enum.GetValues(typeof(Phase)))
             Check.True(DisplayText.PhaseName(phase) != DisplayText.PhaseName((Phase)(-1)),
                 "Missing Italian session label for " + phase);
-        foreach (PackageAction action in Enum.GetValues(typeof(PackageAction)))
-            Check.True(DisplayText.ActionName(action) != DisplayText.ActionName((PackageAction)(-1)),
-                "Missing Italian package action for " + action);
         Check.Equal("Installazione", DisplayText.Operation("Install"), "Translated Windows Update operation");
         Check.Equal("Completata con errori", DisplayText.Result("Succeeded with errors"),
             "A partial Windows Update success remains distinguishable");
@@ -127,22 +123,6 @@ internal static class CompatibilityTests
         }
     }
 
-    private static void PackageRequirements()
-    {
-        foreach (int build in new[] { 6002, 6003 })
-            Check.Equal(ServerCapabilities.FrameworkLimit, ServerCapabilities.PackageIssue(build, 528040, 5, true),
-                "Classic 2008 cannot support the Chocolatey 2 runtime");
-        foreach (int build in new[] { 7601, 9200, 9600, 14393, 17763, 20348, 26100 })
-        {
-            Check.True(ServerCapabilities.PackageIssue(build, 461814, 5, true).Length > 0, "No .NET 4.8");
-            Check.True(ServerCapabilities.PackageIssue(build, 528040, 1, true).Length > 0, "Old PowerShell");
-            Check.True(ServerCapabilities.PackageIssue(build, 528040, 5, false).Length > 0, "No Chocolatey");
-            foreach (int ps in new[] { 2, 3, 4, 5 })
-                Check.Equal("", ServerCapabilities.PackageIssue(build, 528040, ps, true),
-                    "Supported prerequisites still require a successful CLI check");
-        }
-    }
-
     private sealed class IncompleteHost : IHost
     {
         private readonly Lab lab;
@@ -165,7 +145,7 @@ internal static class CompatibilityTests
     }
 
     private static Maintenance Dispatcher(Lab lab, IncompleteHost host) =>
-        new(lab.Store, lab, host, lab, lab, lab, lab, lab, lab, new JobJournal(lab.Store, lab, lab), lab);
+        new(lab.Store, lab, host, lab, lab, lab, lab, new JobJournal(lab.Store, lab, lab), lab);
 
     private static async Task MissingCapability()
     {
