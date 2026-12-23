@@ -34,20 +34,23 @@ internal static class WindowsUpdateJob
         Func<UpdateNotification, UpdateNotification, object> begin,
         Func<dynamic, object> end,
         TimeSpan limit,
-        Action<int> progress)
+        Action<int, int> progress)
     {
         if (limit <= TimeSpan.Zero)
             throw new TimeoutException($"No time remains to start {operation}.");
 
+        var observerLock = new object();
         var completed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var finished = new UpdateNotification(_ => completed.TrySetResult(true));
         var changed = new UpdateNotification(args =>
         {
             try
             {
-                int percent = ((dynamic)args).Progress.PercentComplete;
-                if (percent is >= 0 and <= 100)
-                    Volatile.Read(ref progress)?.Invoke(percent);
+                dynamic snapshot = ((dynamic)args).Progress;
+                int percent = snapshot.PercentComplete;
+                int index = snapshot.CurrentUpdateIndex;
+                lock (observerLock)
+                    progress?.Invoke(percent is >= 0 and <= 100 ? percent : -1, index);
             }
             catch (Exception ex)
             {
@@ -56,22 +59,30 @@ internal static class WindowsUpdateJob
             }
         });
 
-        object job = begin(changed, finished);
-        // End and CleanUp must run outside the callback. CleanUp blocks until the job
-        // actually finishes, even if our deadline has already elapsed.
-        var result = completed.Task.ContinueWith(_ =>
+        try
         {
-            try { return end(job); }
-            finally { ((dynamic)job).CleanUp(); }
-        }, TaskScheduler.Default);
+            object job = begin(changed, finished);
+            // End and CleanUp must run outside the callback. CleanUp blocks until the job
+            // actually finishes, even if our deadline has already elapsed.
+            var result = completed.Task.ContinueWith(_ =>
+            {
+                try { return end(job); }
+                finally { ((dynamic)job).CleanUp(); }
+            }, TaskScheduler.Default);
 
-        if (Task.WaitAny(new Task[] { result }, limit) < 0)
-        {
-            Interlocked.Exchange(ref progress, null);
-            result.ContinueWith(t => Trace.TraceError("{0}", t.Exception),
-                CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
-            throw new TimeoutException($"{operation} exceeded its deadline. Check Windows Update before continuing. The job may still be running.");
+            if (Task.WaitAny(new Task[] { result }, limit) < 0)
+            {
+                result.ContinueWith(t => Trace.TraceError("{0}", t.Exception),
+                    CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
+                throw new TimeoutException($"{operation} exceeded its deadline. Check Windows Update before continuing. The job may still be running.");
+            }
+            return result.GetAwaiter().GetResult();
         }
-        return result.GetAwaiter().GetResult();
+        finally
+        {
+            // Drain the current observer before handing the journal back to the caller.
+            // A callback arriving after a timeout must not overwrite its review state.
+            lock (observerLock) progress = null;
+        }
     }
 }

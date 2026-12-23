@@ -15,7 +15,8 @@ internal static class Program
         try
         {
             if (Environment.OSVersion.Platform != PlatformID.Win32NT || !Environment.Is64BitProcess) return 2;
-            if (args.Length > 0 && !(args.Length == 1 && args[0] == "audit") &&
+            bool provision = args.Length == 3 && args[0] == "provision";
+            if (!provision && args.Length > 0 && !(args.Length == 1 && args[0] == "audit") &&
                 !(args.Length == 2 && args[0] is "run" or "boot" or "restart" or "show")) return 2;
 
             var clock = new SystemClock();
@@ -26,6 +27,11 @@ internal static class Program
             var runner = new ChocolateyRunner();
             var packages = new ChocolateyPackages(runner, inventory);
             var feed = new FeedArchive(store, runner);
+            if (provision)
+            {
+                Deployment.ProvisionAsync(store, feed, args[1], args[2]).GetAwaiter().GetResult();
+                return 0;
+            }
             var scheduler = new WindowsScheduler(store.Root);
             var reports = new Reports(store.Root);
             var journal = new JobJournal(store, reports, clock);
@@ -59,7 +65,7 @@ internal static class Program
             {
                 if (maintenance.Completion.IsCompleted) return;
                 e.Cancel = true;
-                MessageBox.Show(window, "Wait for immediate maintenance to finish before closing this console.",
+                MessageBox.Show(window, "Wait for immediate maintenance to finish before closing this window.",
                     window.Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
             };
             Application.Run(window);

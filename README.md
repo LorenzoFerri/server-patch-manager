@@ -1,16 +1,24 @@
 # Server Patch Manager
 
-A local Windows Server maintenance console. It uses [Chocolatey CLI](https://docs.chocolatey.org/en-us/choco/commands/upgrade/) for application upgrades and Windows Update Agent for operating system, Defender and approved SQL Server updates. Operators review a plan before it can change the server.
+A Windows Forms desktop application for local Windows Server maintenance. It uses [Chocolatey CLI](https://docs.chocolatey.org/en-us/choco/commands/upgrade/) for application upgrades and Windows Update Agent for operating system, Defender and approved SQL Server updates. Operators review a plan before it can change the server.
 
 **Lab build, unsigned.** Start with an isolated, restorable VM. Installation and scheduled restart are real operations. The [lab matrix](docs/windows-lab.md) tracks the scenarios that still need verification. Review the code, package scripts and signing policy before deployment.
 
+## One-file setup
+
+Open **ServerPatchManager-Setup.exe** on the target x64 Windows machine and approve the Windows elevation prompt. Setup installs the application, creates Start Menu and desktop shortcuts and opens the graphical interface. No terminal, file extraction or prerequisite downloads are needed on the target. Get the latest passing installer from the [Windows workflow](https://github.com/LorenzoFerri/server-patch-manager/actions/workflows/build.yml) or use a signed copy prepared by your technician.
+
+The installer carries the [official Chocolatey CLI 2.8.0 MSI](https://github.com/chocolatey/choco/releases/tag/2.8.0) and the [Microsoft .NET Framework 4.8 offline redistributable](https://dotnet.microsoft.com/en-us/download/dotnet-framework/net48). It reuses a working machine-wide Chocolatey 2.x installation. It stops on conflicting registrations, missing Windows PowerShell 5.1 or a failed verification. If Windows requires a restart during setup, restart at a safe time and reopen the file. Uninstalling the app leaves Chocolatey, .NET and the protected session history intact.
+
+The public setup contains the tools, not a customer's software or configuration. A technician can [bundle a reviewed archive and initial profile](docs/setup.md) in the same executable. This removes manual imports on each server. Setup never approves updates or schedules a maintenance restart.
+
 ## First run
 
-1. Use an elevated account on x64 Windows. Extract the five build files together to a private directory on a local disk. Keep reports and job state under the protected machine store.
-2. Start `ServerPatch.exe`. Review **Server** and any incomplete checks. **Windows Update** uses the machine's existing update source. A scan may refresh Windows metadata.
+1. Use the installed **Server Patch Manager** shortcut. Keep reports and job state under the protected machine store.
+2. Review **Server** and any incomplete checks. **Windows Update** uses the machine's existing update source. A scan may refresh Windows metadata.
 3. To manage applications, [prepare the Chocolatey archive](docs/chocolatey.md). Use **Catalog** for approved package mappings. Use **Applications** to check installed software against local packages. Manual tracking associations are informational.
 4. Select updates and open **Maintenance plan → Preview only**. This path requires no approvals and creates no job. **Review and authorize** checks the target versions, licenses, backup confirmation, server roles and exceptions before final approval.
-5. Keep the console open for immediate maintenance. Immediate jobs never request a reboot. Scheduled jobs use Task Scheduler under SYSTEM. If a restart is approved, sign out. Closing an RDP window can leave a session connected.
+5. Keep the window open for immediate maintenance. Immediate jobs never request a reboot. Scheduled jobs use Task Scheduler under SYSTEM. If a restart is approved, sign out. Closing an RDP window can leave a session connected.
 6. Open **Sessions** for progress, recovery, reports, session logs and CBS excerpts. A job requiring review blocks new plans. Verify installers have exited before recovery. Recovery never reruns an installation or requests another restart.
 
 A headless audit saves machine inventory and available Windows updates to `%ProgramData%\ServerPatchManager\Reports`. It never installs packages, creates tasks or requests a restart.
@@ -44,7 +52,7 @@ A package digest binds the selected bytes to the approved archive. It cannot est
 | [Core](src/Core) | Application use cases, policies, immutable approval snapshots, state transitions and contracts. No UI or Windows dependencies. |
 | [Windows](src/Windows) | Windows APIs, WUA callbacks, inventory, Chocolatey processes, archive, ACLs, task registration, diagnostic reports and Acronis. |
 | [Desktop](src/Desktop) | WinForms views, selections and operator prompts. References Core only and calls `IConsoleService`. |
-| [App](src/App/Program.cs) | The composition root constructs adapters and injects dependencies. Starts a console, audit or tightly scoped worker. |
+| [App](src/App/Program.cs) | The composition root constructs adapters and injects dependencies. Starts the GUI, audit, package provisioning or a tightly scoped worker. |
 | [Tests](tests) | Offline fixtures, simulated maintenance and optional read-only Windows integration checks. |
 
 Each job has a single atomic snapshot. A short machine-wide lock serializes admission and settings changes. A separate session lease prevents competing workers. The desktop subscribes to changes. Completion callbacks and service notifications drive progress. A failed report can be regenerated from the saved state.
@@ -58,6 +66,6 @@ dotnet build ServerPatch.sln -c Release
 .\tests\bin\Release\net462\ServerPatch.Tests.exe it-IT
 ~~~
 
-The output is under `src/App/bin/Release/net462`. Pass `en-US --windows` to the test executable on a disposable elevated Windows Server runner to include native host, registry and local WUA history checks. [CI](.github/workflows/build.yml) targets Windows Server 2022 and 2025 and runs the suite under six regional formats. Changing process culture does not change the OS language. Tests never run an installer, register a task or reboot a machine.
+See [installer build instructions](docs/setup.md) to produce the offline executable. The raw build output is under `src/App/bin/Release/net462`. Pass `en-US --windows` to the test executable on a disposable elevated Windows Server runner to include native host, registry and local WUA history checks. [CI](.github/workflows/build.yml) targets Windows Server 2022 and 2025 and runs the suite under six regional formats. Changing process culture does not change the OS language. Tests never run an installer, register a task or reboot a machine.
 
 For an offline Linux development check with the Mono 4.6.2 reference assemblies in `/usr/lib/mono/4.6.2-api`, build the same solution and use `mono tests/bin/Release/net462/ServerPatch.Tests.exe it-IT`. The application itself is Windows-only.

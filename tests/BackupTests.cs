@@ -145,4 +145,3 @@ internal static class BackupTests
         }
     }
 }
-

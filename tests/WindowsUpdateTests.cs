@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
+using System.Threading.Tasks;
 using ServerPatch.Core;
 using ServerPatch.Windows;
 
@@ -47,11 +48,19 @@ internal static class WindowsUpdateTests
         adapter.Validate(batch);
 
         int cleaned = source.Cleaned;
+        source.RebootRequired = true;
+        source.RestartIndex = 1;
         Install();
         Check.True(server.EulaAccepted && source.Installed && source.Rechecked, "License and host checks precede install");
         Check.True(source.ForceQuiet && !source.AllowSourcePrompts, "No interactive installation");
         Check.True(source.Progress.Select(x => x.Percent).SequenceEqual(new[] { -1, 27, -1, 62 }), "Progress comes from notifications");
+        Check.True(source.Progress[1].Message.Contains("1/2") && source.Progress[1].Message.Contains(batch[0].Title),
+            "Download progress identifies the current patch");
+        Check.True(source.Progress[3].Message.Contains("2/2") && source.Progress[3].Message.Contains(batch[1].Title),
+            "Installation progress uses the zero-based WUA index");
         Check.True(source.Results.Count == 2 && source.Results.All(x => x.Success), "Each item gets a result");
+        Check.True(source.Results.All(x => x.BatchRestart), "The batch restart is captured independently");
+        Check.True(!source.Results[0].Restart && source.Results[1].Restart, "Only the requesting patch is marked for restart");
         Check.Equal(cleaned + 3, source.Cleaned, "Search, download and installation release their callbacks");
 
         sql.RevisionNumber++;
@@ -84,6 +93,7 @@ internal static class WindowsUpdateTests
         Check.Equal("0x80070005", entry.Code, "Negative HRESULT retains its bits");
         Check.Equal("Failed", entry.Result, "Failed history entry is not counted as a success");
         LateCompletion();
+        ConcurrentProgress();
     }
 
     private static void LateCompletion()
@@ -92,12 +102,56 @@ internal static class WindowsUpdateTests
         using var released = new ManualResetEventSlim();
         var job = new UpdateSourceDouble { Released = released };
         UpdateNotification finish = null;
+        UpdateNotification report = null;
+        int writes = 0;
         Check.Throws<TimeoutException>(() => WindowsUpdateJob.Run("Unresponsive worker",
-            (_, done) => { finish = done; return job; }, _ => job, TimeSpan.FromTicks(1), null),
+            (changed, done) => { report = changed; finish = done; return job; },
+            _ => job, TimeSpan.FromTicks(1), (_, _) => writes++),
             "An unresponsive job cannot hold the caller indefinitely");
         Check.True(!released.IsSet, "Never block in CleanUp while an operation is in flight");
+        report.Invoke(job, new UpdateSourceDouble.ProgressArgs(99, 0));
+        Check.Equal(0, writes, "Late progress cannot overwrite a timeout");
         finish.Invoke(job, null);
         Check.True(released.Wait(TimeSpan.FromSeconds(5)), "Late completion releases the callback");
+    }
+
+    private static void ConcurrentProgress()
+    {
+        using var writing = new ManualResetEventSlim();
+        using var allowWrite = new ManualResetEventSlim();
+        using var cleaned = new ManualResetEventSlim();
+        var job = new UpdateSourceDouble { Released = cleaned };
+        var args = new UpdateSourceDouble.ProgressArgs(90, 0);
+        int writes = 0;
+        UpdateNotification report = null;
+        Task callback = null;
+        var operation = Task.Run(() =>
+        {
+            WindowsUpdateJob.Run("Concurrent progress", (changed, done) =>
+            {
+                report = changed;
+                callback = Task.Run(() => changed.Invoke(job, args));
+                if (!writing.Wait(TimeSpan.FromSeconds(5))) throw new Exception("Observer did not start");
+                done.Invoke(job, null);
+                return job;
+            }, _ => job, TimeSpan.FromSeconds(10), (_, _) =>
+            {
+                writing.Set();
+                allowWrite.Wait();
+                Interlocked.Increment(ref writes);
+            });
+            return Volatile.Read(ref writes);
+        });
+        try
+        {
+            Check.True(cleaned.Wait(TimeSpan.FromSeconds(10)), "Completion runs independently of the progress callback");
+            Check.True(!operation.IsCompleted, "The journal cannot return while its observer is writing");
+        }
+        finally { allowWrite.Set(); }
+        Check.Equal(1, operation.GetAwaiter().GetResult(), "The active write completes before the operation returns");
+        callback.GetAwaiter().GetResult();
+        report.Invoke(job, args);
+        Check.Equal(1, writes, "No observer writes after a successful return");
     }
 }
 
@@ -170,7 +224,7 @@ public sealed class UpdateSourceDouble
     public object EndSearch(object job) => this;
     public object BeginDownload(UpdateNotification changed, UpdateNotification done, object state)
     {
-        changed.Invoke(this, new ProgressArgs(27));
+        changed.Invoke(this, new ProgressArgs(27, 0));
         done.Invoke(this, null);
         return this;
     }
@@ -179,15 +233,19 @@ public sealed class UpdateSourceDouble
     {
         if (!Rechecked) throw new Exception("Host guard skipped");
         Installed = true;
-        changed.Invoke(this, new ProgressArgs(62));
+        changed.Invoke(this, new ProgressArgs(62, 1));
         done.Invoke(this, null);
         return this;
     }
     public object EndInstall(object job) => this;
     public int ResultCode => Installed ? InstallResult : 2;
-    public bool RebootRequired => false;
+    public bool RebootRequired { get; set; }
+    public int RestartIndex { get; set; } = -1;
+    public object GetUpdateResult(int index) => new UpdateSourceDouble
+    {
+        Installed = Installed, InstallResult = InstallResult, RebootRequired = index == RestartIndex
+    };
     public int HResult => 0;
-    public object GetUpdateResult(int index) => this;
     public void CleanUp()
     {
         Cleaned++;
@@ -207,8 +265,13 @@ public sealed class UpdateSourceDouble
 
     public sealed class ProgressArgs
     {
-        public ProgressArgs(int percent) => PercentComplete = percent;
+        public ProgressArgs(int percent, int index)
+        {
+            PercentComplete = percent;
+            CurrentUpdateIndex = index;
+        }
         public ProgressArgs Progress => this;
         public int PercentComplete { get; }
+        public int CurrentUpdateIndex { get; }
     }
 }

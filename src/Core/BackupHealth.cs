@@ -66,4 +66,3 @@ public sealed class BackupSnapshot
     private static string Format(DateTimeOffset? value) =>
         value?.UtcDateTime.ToString("u", CultureInfo.InvariantCulture) ?? "unknown";
 }
-

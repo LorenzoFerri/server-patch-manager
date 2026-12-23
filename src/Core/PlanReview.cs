@@ -5,7 +5,7 @@ using System.Runtime.Serialization;
 
 namespace ServerPatch.Core;
 
-// Only the last displayed snapshot may be submitted, once, by this console instance.
+// Only the last displayed snapshot may be submitted, once, by this application instance.
 // Keep the approval in memory. A DTO returned to the view is never executed directly.
 internal sealed class PlanReview
 {

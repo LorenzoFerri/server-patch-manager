@@ -199,7 +199,7 @@ public sealed class Maintenance
             void Capture(ItemResult result)
             {
                 job.Results.Add(result);
-                job.RestartNeeded |= result.Restart;
+                job.RestartNeeded |= result.Restart || result.BatchRestart;
                 journal.Record(job, Phase.Running, result.Name + " · " + result.Message);
             }
 

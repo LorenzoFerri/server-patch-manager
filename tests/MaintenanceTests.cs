@@ -26,6 +26,10 @@ internal static class MaintenanceTests
         }
 
         await ImmediateWindows();
+        await ImmediateApp();
+        await InspectOnly();
+        await ChangedFeed();
+        await MixedRestart();
         await ModifiedPreview();
         await ReportFailure();
         await AdmissionAndCancellation();
@@ -66,6 +70,89 @@ internal static class MaintenanceTests
         preview.Updates.Single().Title = "Changed after preview";
         Check.Throws<InvalidOperationException>(() => manager.Submit(preview), "A changed preview requires fresh approval");
         Check.Equal(0, lab.Installs, "A modified preview has no installation side effects");
+    }
+
+    private static async Task ImmediateApp()
+    {
+        using var lab = new Lab();
+        var manager = lab.Manager();
+        var draft = await lab.AppDraft();
+        var change = draft.Apps.Single();
+        Check.True(change.Action == PackageAction.Adopt && change.Before.Advanced,
+            "Discovery recognizes an unmanaged advanced app");
+        draft.AdvancedApproved = false;
+        Check.Throws<InvalidOperationException>(() => manager.PreviewAsync(draft).GetAwaiter().GetResult(),
+            "Advanced apps require explicit consent");
+        draft.AdvancedApproved = true;
+        draft.AllowAdoption = false;
+        Check.Throws<InvalidOperationException>(() => manager.PreviewAsync(draft).GetAwaiter().GetResult(),
+            "Advanced app consent does not authorize adoption");
+        draft.AllowAdoption = true;
+        var accepted = manager.Submit(await manager.PreviewAsync(draft));
+        await manager.Completion;
+        var saved = lab.Store.Load(accepted.Id);
+        Check.True(saved.Phase == Phase.Completed && saved.Checked && saved.Percent == 100,
+            "Verify the installed application against the approved archive");
+        Check.True(lab.AppInstalls == 1 && lab.PostInstallReads > 0, "Apply once and check the resulting inventory");
+        Check.Equal(change.Target.Version, saved.Results.Single().Version, "Persist the approved app version");
+        Check.True(lab.UpdateValidations == 0 && lab.UpdateAttempts == 0 && lab.Verifications == 0,
+            "Application maintenance neither validates nor installs Windows updates");
+    }
+
+    private static async Task InspectOnly()
+    {
+        using var lab = new Lab();
+        var manager = lab.Manager();
+        var draft = await lab.AppDraft();
+        draft.BackupConfirmed = false;
+        draft.AllowAdoption = false;
+        var preview = await manager.PreviewAsync(draft, inspectOnly: true);
+        Check.True(preview.Warnings.Any() && preview.Apps.Count == 1, "Preview shows unapproved items and warnings");
+        Check.True(lab.AppValidations == 0 && lab.AppInstalls == 0, "Inspection never invokes an installer");
+        Check.Throws<InvalidOperationException>(() => manager.Submit(preview), "Inspection grants no approval");
+        draft.BackupConfirmed = true;
+        draft.AllowAdoption = true;
+        var valid = await manager.PreviewAsync(draft, inspectOnly: true);
+        Check.Throws<InvalidOperationException>(() => manager.Submit(valid), "Even a valid read-only preview cannot run");
+        Check.True(!lab.Store.History().Any(), "Inspection never creates a maintenance record");
+    }
+
+    private static async Task ChangedFeed()
+    {
+        using var lab = new Lab();
+        var manager = lab.Manager();
+        var scheduled = manager.Submit(await manager.PreviewAsync(await lab.AppDraft(scheduled: true)));
+        lab.Archive.Hash = new string('F', 64);
+        lab.UtcNow = scheduled.StartUtc;
+        await lab.Manager().WorkerAsync("run", scheduled.Id);
+        var saved = lab.Store.Load(scheduled.Id);
+        Check.Equal(Phase.Failed, saved.Phase, "Changing an approved archive blocks a scheduled operation");
+        Check.True(saved.FeedHash == scheduled.FeedHash && saved.FeedHash != lab.Archive.Hash,
+            "Keep the digest approved by the operator");
+        Check.True(lab.AppInstalls == 0 && saved.Results.Count == 0, "Do not run an installer after archive drift");
+    }
+
+    private static async Task MixedRestart()
+    {
+        using var lab = new Lab { AppRestart = true };
+        var manager = lab.Manager();
+        var draft = await lab.AppDraft(scheduled: true);
+        draft.RestartUtc = lab.UtcNow + 60 * Timing.Minute;
+        draft.Updates.Add(lab.Patch);
+        var scheduled = manager.Submit(await manager.PreviewAsync(draft));
+        lab.UtcNow = scheduled.StartUtc;
+        var waiting = await lab.Manager().WorkerAsync("run", scheduled.Id);
+        Check.True(waiting.Phase == Phase.WaitingRestart && waiting.RestartNeeded,
+            "An application restart can be required independently of Windows Update");
+        Check.True(lab.AppInstalls == 1 && waiting.Results.Single().Code == "3010",
+            "Only the application installer has run");
+        Check.True(lab.UpdateValidations > 0 && lab.UpdateAttempts == 0,
+            "Check the entire selection before changes but defer Windows installation after a restart request");
+        var saved = await lab.Boot(await lab.RequestRestart(waiting));
+        Check.True(saved.Phase == Phase.Warnings && !saved.Checked && saved.Percent != 100,
+            "Verification reports the partial plan and cannot present full success");
+        Check.True(lab.PostInstallReads > 0 && lab.UpdateAttempts == 0 && lab.Verifications == 0,
+            "Boot verifies only the application and never resumes skipped Windows updates");
     }
 
     private static async Task ReportFailure()
@@ -224,6 +311,11 @@ internal static class MaintenanceTests
         };
         public bool Controller, ReportUnavailable, Timeout, MissingRevision, Removed, ServicesUnavailable, SignInOnLock;
         public int Sessions, Installs, Restarts, ReadinessChecks, Verifications, PackageCalls, DownloadMinutes;
+        public int UpdateAttempts, UpdateValidations, AppInstalls, AppValidations, PostInstallReads;
+        public bool AppRestart;
+        public FeedSnapshot Archive;
+        private const string Package = "spm.git.x64.exe";
+        private string installedVersion = "2.45.1";
         public string Registered, LockOwner;
         public Job LockCheckpoint;
         private bool restart, rebooted;
@@ -349,6 +441,7 @@ internal static class MaintenanceTests
         public List<string> Diagnose() => throw new NotSupportedException();
         public void Validate(List<Patch> patches)
         {
+            UpdateValidations++;
             if (patches.Single().Id != Patch.Id || patches.Single().Revision != Patch.Revision)
                 throw new InvalidOperationException("Unexpected patch.");
         }
@@ -356,6 +449,7 @@ internal static class MaintenanceTests
         public async Task InstallAsync(List<Patch> patches, Action<ProgressEvent> progress, Action<ItemResult> result,
             Action beforeInstall)
         {
+            UpdateAttempts++;
             Validate(patches);
             progress(new ProgressEvent { Stage = "Download", Percent = 100 });
             await Task.Yield();
@@ -381,19 +475,68 @@ internal static class MaintenanceTests
             Message = success ? "Confirmed." : "Unconfirmed."
         };
 
-        public List<AppInfo> Read() => new();
-        private Exception UnexpectedPackage()
+        public async Task<Job> AppDraft(bool scheduled = false)
+        {
+            Archive = new FeedSnapshot { Path = Path.Combine(Store.Root, "Feed"), Hash = new string('A', 64) };
+            foreach (string version in new[] { installedVersion, "2.46.0" })
+                Archive.Packages.Add(new PackageInfo
+                {
+                    Id = Package, Version = version, FileName = $"{Package}.{version}.nupkg",
+                    Source = Archive.Path, Hash = new string(version == installedVersion ? 'B' : 'C', 64)
+                });
+            var catalog = new ApplicationCatalog(this, this, this);
+            var row = (await catalog.DiscoverAsync(Store.ReadSettings(), false, null, CancellationToken.None)).Single();
+            var draft = Draft(scheduled);
+            draft.Updates.Clear();
+            draft.Apps.Add(row.Offer ?? throw new InvalidOperationException(row.Status));
+            draft.AdvancedApproved = true;
+            draft.AllowAdoption = true;
+            return draft;
+        }
+
+        public List<AppInfo> Read()
+        {
+            if (Archive == null) return new();
+            if (AppInstalls > 0) PostInstallReads++;
+            var item = Products.Catalog().Single(v => v.PackageId == Package);
+            item.Key = "machine/git";
+            item.Version = installedVersion;
+            return new() { item };
+        }
+
+        public FeedSnapshot Current(string cachePath)
         {
             PackageCalls++;
-            return new InvalidOperationException("No application packages are selected.");
+            return Archive ?? throw new InvalidOperationException("No application packages are selected.");
         }
-        public FeedSnapshot Current(string cachePath) => throw UnexpectedPackage();
+
         public Task<FeedSnapshot> ExecuteAsync(FeedRequest request, Settings settings, List<AppInfo> apps,
-            Action<ProgressEvent> progress, CancellationToken token) => throw UnexpectedPackage();
-        public Task<List<PackageInfo>> ListAsync(string source, bool installed, string query, CancellationToken token) =>
-            throw UnexpectedPackage();
-        public Task ValidateAsync(AppChange change, string source, CancellationToken token) => throw UnexpectedPackage();
-        public Task<ItemResult> ApplyAsync(AppChange change, string source, Action<ProgressEvent> progress) =>
-            throw UnexpectedPackage();
+            Action<ProgressEvent> progress, CancellationToken token) => throw new NotSupportedException();
+        public Task<List<PackageInfo>> ListAsync(string source, bool installed, string query, CancellationToken token)
+        {
+            PackageCalls++;
+            if (!installed || Archive == null) throw new InvalidOperationException("Unexpected package listing.");
+            return Task.FromResult(new List<PackageInfo>());
+        }
+        public Task ValidateAsync(AppChange change, string source, CancellationToken token)
+        {
+            PackageCalls++;
+            AppValidations++;
+            if (source != Archive.Path || change.Target.Id != Package || change.Before.Version != installedVersion)
+                throw new InvalidOperationException("Unexpected application selection.");
+            return Task.CompletedTask;
+        }
+        public Task<ItemResult> ApplyAsync(AppChange change, string source, Action<ProgressEvent> progress)
+        {
+            PackageCalls++;
+            AppInstalls++;
+            progress(new ProgressEvent { Stage = "Install", Message = change.Target.Id });
+            installedVersion = change.Target.Version;
+            return Task.FromResult(new ItemResult
+            {
+                Id = change.Target.Id, Name = change.Before.Name, Version = installedVersion,
+                Success = true, Restart = AppRestart, Code = AppRestart ? "3010" : "0"
+            });
+        }
     }
 }

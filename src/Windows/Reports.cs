@@ -5,6 +5,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Net;
+using System.Security.Principal;
 using System.Text;
 using System.Text.RegularExpressions;
 using ServerPatch.Core;
@@ -39,11 +40,12 @@ public sealed class Reports : IReports
             return;
         }
 
-        // Files inherit access only from the fresh private folder. Copying the machine
-        // files directly would carry the protected ACL and lock the operator out.
+        // The exporting administrator may differ from the operator who approved this job.
+        // Grant the exporter read access for viewing the files without elevation.
         string destination = Path.Combine(parent.FullName, name);
         var staging = Path.Combine(parent.FullName, Guid.NewGuid().ToString("N"));
-        StoreDirectory.Create(staging, job.OperatorSid);
+        using var exporter = Environment.OSVersion.Platform == PlatformID.Win32NT ? WindowsIdentity.GetCurrent() : null;
+        StoreDirectory.Create(staging, exporter?.User.Value);
         try
         {
             WriteBundle(job, staging, StoreJson.ExportNew);

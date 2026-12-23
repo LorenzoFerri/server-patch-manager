@@ -189,15 +189,20 @@ public sealed class WindowsUpdates : IUpdates
         foreach (dynamic update in offers)
             if (!(bool)update.EulaAccepted) update.AcceptEula();
 
-        void Report(string stage, int percent) =>
-            progress(new ProgressEvent { Stage = stage, Message = $"Windows Update ({patches.Count})", Percent = percent });
+        void Report(string stage, int percent, int index = -1)
+        {
+            string message = index >= 0 && index < patches.Count
+                ? $"Windows Update {index + 1}/{patches.Count} · {patches[index].Title}"
+                : $"Windows Update ({patches.Count})";
+            progress(new ProgressEvent { Stage = stage, Message = message, Percent = percent });
+        }
 
         dynamic downloader = ((dynamic)session).CreateUpdateDownloader();
         downloader.Updates = collection;
         Report("Download", -1);
         dynamic download = WindowsUpdateJob.Run("Windows Update download",
             (changed, done) => downloader.BeginDownload(changed, done, null),
-            job => downloader.EndDownload(job), TimeSpan.FromHours(2), p => Report("Download", p));
+            job => downloader.EndDownload(job), TimeSpan.FromHours(2), (p, i) => Report("Download", p, i));
 
         var failures = new Dictionary<int, int>();
         for (int i = 0; i < offers.Count; ++i)
@@ -229,7 +234,7 @@ public sealed class WindowsUpdates : IUpdates
         {
             installation = WindowsUpdateJob.Run("Windows Update installation",
                 (changed, done) => installer.BeginInstall(changed, done, null),
-                job => installer.EndInstall(job), TimeSpan.FromHours(4), p => Report("Install", p));
+                job => installer.EndInstall(job), TimeSpan.FromHours(4), (p, i) => Report("Install", p, i));
         }
         catch (Exception ex) when (ex is TimeoutException or System.Runtime.InteropServices.COMException)
         {
@@ -239,15 +244,17 @@ public sealed class WindowsUpdates : IUpdates
         }
 
         bool complete = (int)installation.ResultCode == Succeeded;
-        bool restart = (bool)installation.RebootRequired;
+        bool batchRestart = (bool)installation.RebootRequired;
         for (int i = 0; i < offers.Count; ++i)
         {
             dynamic item = installation.GetUpdateResult(i);
             int status = item.ResultCode;
             bool ok = status == Succeeded;
             complete &= ok;
-            result(Outcome(patches[i], ok, restart || (bool)item.RebootRequired, (int)item.HResult,
-                ok ? "Windows Update reported success. Local verification is pending." : "Installation " + Status(status)));
+            var outcome = Outcome(patches[i], ok, (bool)item.RebootRequired, (int)item.HResult,
+                ok ? "Windows Update reported success. Local verification is pending." : "Installation " + Status(status));
+            outcome.BatchRestart = batchRestart;
+            result(outcome);
         }
         if (!complete) throw new InvalidOperationException("Windows Update installation was incomplete. Review the individual results.");
     }

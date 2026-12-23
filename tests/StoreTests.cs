@@ -19,7 +19,6 @@ internal static class StoreTests
         try
         {
             bool windows = Environment.OSVersion.Platform == PlatformID.Win32NT;
-            string sid = "";
             if (windows)
             {
                 using var user = WindowsIdentity.GetCurrent();
@@ -30,7 +29,6 @@ internal static class StoreTests
                     Console.WriteLine("Store integration checks require an elevated Windows runner.");
                     return;
                 }
-                sid = user.User.Value;
             }
             var store = new FileStore(Path.Combine(parent, "Machine"));
             string id = Guid.NewGuid().ToString("N");
@@ -47,7 +45,7 @@ internal static class StoreTests
 
             var job = new Job
             {
-                Id = id, OperatorSid = sid, Host = "Fixture", Phase = Phase.Running,
+                Id = id, OperatorSid = "S-1-5-21-1-2-3-1001", Host = "Fixture", Phase = Phase.Running,
                 Status = "Localized test <script> & \"text\"",
                 StartUtc = DateTime.UtcNow.Ticks, UpdatedUtc = DateTime.UtcNow.Ticks
             };
@@ -129,6 +127,11 @@ internal static class StoreTests
         Check.Equal("external", imported.Associations["sample"], "Transfer catalog links");
         Check.Equal("firefox", imported.Exclusions.Single(), "Transfer exclusions");
         Check.Equal("1.0.0", imported.Policies["googlechrome"].Good, "Keep local version approvals");
+        if (File.Exists("ServerPatch.sln"))
+        {
+            var sample = store.ImportSettings(Path.Combine("examples", "profile.json"));
+            Check.Equal("7zip.install", sample.Mappings["spm.7zip.x64.exe"], "Import the documented sample profile");
+        }
         File.WriteAllText(profile, portable.Replace("\"Schema\":1", "\"Schema\":2"));
         Check.Throws<InvalidDataException>(() => store.ImportSettings(profile), "Reject incompatible profile versions");
         Check.Equal(7, store.ReadSettings().StartHour, "Import is separate from commit");
@@ -146,7 +149,23 @@ internal static class StoreTests
         Check.True(File.ReadAllText(Path.ChangeExtension(html, ".json")).Contains(job.Id),
             "Export complete machine-readable report");
         reports.Export(job, parent, false);
-        Check.True(File.Exists(Path.Combine(parent, "ServerPatch-" + job.Id, "report.html")), "Export the report bundle");
+        string bundle = Path.Combine(parent, "ServerPatch-" + job.Id);
+        Check.True(File.Exists(Path.Combine(bundle, "report.html")), "Export the report bundle");
+        if (Environment.OSVersion.Platform == PlatformID.Win32NT)
+        {
+            using var exporter = WindowsIdentity.GetCurrent();
+            StoreDirectory.VerifyDirectory(bundle, exporter.User);
+            var expected = exporter.IsSystem ? FileSystemRights.FullControl :
+                FileSystemRights.ReadAndExecute | FileSystemRights.Synchronize;
+            foreach (string name in new[] { "report.html", "report.txt", "report.json" })
+            {
+                var acl = File.GetAccessControl(Path.Combine(bundle, name));
+                var inherited = acl.GetAccessRules(false, true, typeof(SecurityIdentifier)).Cast<FileSystemAccessRule>();
+                Check.True(inherited.Any(rule => rule.IdentityReference.Equals(exporter.User) &&
+                    rule.AccessControlType == AccessControlType.Allow && rule.FileSystemRights == expected),
+                    name + " inherits read access for the exporting user");
+            }
+        }
         reports.Export(job, parent, true);
         using (var zip = ZipFile.OpenRead(Directory.GetFiles(parent, "*.zip").Single()))
         using (var reader = new StreamReader(zip.Entries.Single().Open()))

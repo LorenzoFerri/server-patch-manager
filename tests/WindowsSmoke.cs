@@ -1,5 +1,7 @@
 using System;
 using System.Linq;
+using System.Threading;
+using ServerPatch.Core;
 using ServerPatch.Windows;
 
 namespace ServerPatch.Tests;
@@ -20,6 +22,15 @@ internal static class WindowsSmoke
         Check.True(inventory.Any(i => !i.PerUser), "Read native uninstall registry views");
         var history = new WindowsUpdates().History();
         Check.True(history.Count <= 2000, "The local Windows Update history query is bounded");
+        // A non-existent fixture ID exercises the local WUA search callbacks without
+        // requiring a particular KB, web access or any changes to the machine.
+        var local = new WindowsUpdates().Verify(new() { new Patch { Id = Guid.Empty.ToString("D"), Revision = 1 } });
+        Check.True(local.Count == 1 && !local[0].Success, "Verify using the offline WUA catalog");
+        var runner = new ChocolateyRunner();
+        var chocolatey = new ChocolateyPackages(runner, new WindowsInventory());
+        var installed = chocolatey.ListAsync("", true, "", CancellationToken.None).GetAwaiter().GetResult();
+        Check.True(installed.Count > 0, "Read machine packages from the runner's Chocolatey CLI");
+        Console.WriteLine($"Chocolatey {runner.Run("--version").Output.Trim()} and offline WUA search passed.");
         Console.WriteLine("Read-only Windows probe passed.");
     }
 }

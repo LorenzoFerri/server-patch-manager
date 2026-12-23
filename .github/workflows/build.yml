@@ -17,10 +17,10 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@v6.1.0
         with:
           dotnet-version: 8.0.x
       - name: Build the application and test harness
@@ -40,13 +40,55 @@ jobs:
             & .\tests\bin\Release\net462\ServerPatch.Tests.exe $culture $options
             if ($LASTEXITCODE -ne 0) { throw "Failed checks for $culture" }
           }
-      - uses: actions/upload-artifact@v4
+      - name: Exercise the nine WinForms pages
+        shell: pwsh
+        run: |
+          dotnet build tests/DesktopSmoke -c Release
+          if ($LASTEXITCODE -ne 0) { throw 'Desktop test build failed' }
+          $env:SERVERPATCH_PREVIEW = Join-Path $PWD 'server-preview.png'
+          & .\tests\DesktopSmoke\bin\Release\net462\ServerPatch.DesktopSmoke.exe
+          if ($LASTEXITCODE -ne 0) { throw 'Desktop checks failed' }
+      - name: Build offline setup on the disposable Windows runner
+        shell: pwsh
+        run: |
+          $installer = Join-Path $env:RUNNER_TEMP 'innosetup-6.7.4.exe'
+          $compiler = Join-Path $env:RUNNER_TEMP 'ISCC'
+          Invoke-WebRequest 'https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe' -OutFile $installer
+          if ((Get-FileHash $installer).Hash -ne 'A549929319F9120716677C685535CA4671E4B937B5FDC87E2585F32D8EB30E8C' -or
+              (Get-AuthenticodeSignature $installer).Status -ne 'Valid') { throw 'Unexpected build tool identity' }
+          $result = Start-Process $installer -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER /DIR=`"$compiler`"" -PassThru -Wait
+          if ($result.ExitCode -ne 0) { throw 'Compiler setup failed' }
+          & .\installer\Build-Setup.ps1 -Compiler "$compiler\ISCC.exe"
+      - name: Install twice with existing prerequisites and verify shortcuts
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $choco = [Environment]::GetEnvironmentVariable('ChocolateyInstall', 'Machine')
+          $before = (Get-FileHash "$choco\bin\choco.exe").Hash
+          foreach ($action in 'install', 'repair') {
+            $setup = Start-Process .\artifacts\ServerPatchManager-Setup.exe -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru
+            if ($setup.ExitCode -ne 0) { throw "$action failed, exit code $($setup.ExitCode)" }
+            if ((Get-FileHash "$choco\bin\choco.exe").Hash -ne $before) { throw 'Changed existing Chocolatey' }
+            $root = Join-Path $env:ProgramFiles 'Server Patch Manager'
+            foreach ($name in 'ServerPatch.exe', 'ServerPatch.exe.config', 'ServerPatch.Core.dll', 'ServerPatch.Windows.dll', 'ServerPatch.Desktop.dll') {
+              if ((Get-FileHash "$root\$name").Hash -ne (Get-FileHash ".\src\App\bin\Release\net462\$name").Hash) { throw "Incorrect $name" }
+            }
+            foreach ($shortcut in 'CommonPrograms', 'CommonDesktopDirectory') {
+              if (!(Test-Path (Join-Path ([Environment]::GetFolderPath($shortcut)) 'Server Patch Manager.lnk'))) { throw "Missing $shortcut shortcut" }
+            }
+            Write-Host "Setup $action passed. Existing Chocolatey preserved."
+          }
+      - uses: actions/upload-artifact@v7.0.2
         if: matrix.os == 'windows-2022'
         with:
           name: ServerPatch-x64-lab
-          path: |
-            src/App/bin/Release/net462/ServerPatch.exe
-            src/App/bin/Release/net462/ServerPatch.exe.config
-            src/App/bin/Release/net462/ServerPatch.*.dll
+          path: artifacts/ServerPatchManager-Setup.exe
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v7.0.2
+        if: matrix.os == 'windows-2022'
+        with:
+          name: Desktop-preview
+          path: server-preview.png
           if-no-files-found: error
           retention-days: 14

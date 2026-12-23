@@ -198,6 +198,7 @@ public sealed class ItemResult
     public string Code { get; set; } = "";
     public bool Success { get; set; }
     public bool Restart { get; set; }
+    public bool BatchRestart { get; set; }
     public bool RequiredReview { get; set; }
 }
 

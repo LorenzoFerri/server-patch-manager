@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup><OutputType>Exe</OutputType></PropertyGroup>
   <ItemGroup>
+    <Compile Remove="DesktopSmoke/**/*.cs" />
     <ProjectReference Include="../src/Core/ServerPatch.Core.csproj" />
     <ProjectReference Include="../src/Windows/ServerPatch.Windows.csproj" />
     <Reference Include="System.Runtime.Serialization" />

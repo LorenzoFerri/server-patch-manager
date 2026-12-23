@@ -70,7 +70,7 @@ public static class Safety
 
         if (!restart) return;
         Require(job.Deferred && job.RestartUtc > 0 && job.RestartNeeded &&
-            (current.PendingRestart || job.Results.Any(r => r.Success && r.Restart)), "Restart is unnecessary or unauthorized.");
+            (current.PendingRestart || job.Results.Any(r => r.Success && (r.Restart || r.BatchRestart))), "Restart is unnecessary or unauthorized.");
         Require(current.ActiveSessions == 0 && current.DisconnectedRdp >= 0 &&
             (current.DisconnectedRdp == 0 || job.AllowDisconnected), "Active or unverified user sessions block restart.");
         Require(current.OpenFiles == 0, "Open or unverified SMB files block restart.");

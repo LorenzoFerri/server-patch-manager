@@ -11,3 +11,4 @@
 *.pfx
 *.key
 artifacts/
+server-preview.png
