@@ -26,6 +26,8 @@ jobs:
       fail-fast: false
       matrix:
         server: ${{ fromJSON(inputs.pool == 'legacy' && '["2016","2019"]' || '["2022","2025"]') }}
+        # Split the full matrix across independent hosts. A focused run needs only one per OS.
+        batch: ${{ fromJSON(inputs.variants == '' && '[1,2]' || '[0]') }}
     runs-on: ${{ matrix.server == '2025' && 'windows-2025' || 'windows-2022' }}
     timeout-minutes: 35
     steps:
@@ -39,6 +41,7 @@ jobs:
       - name: Exercise every application profile in a separate clean image
         env:
           SPM_RUNNER: ${{ runner.environment }}
+          BATCH: ${{ matrix.batch }}
           SERVER: ${{ matrix.server }}
           SCENARIO: ${{ inputs.scenario }}
           VARIANTS: ${{ inputs.variants }}
@@ -51,5 +54,7 @@ jobs:
               if ($cases -cnotcontains $id) { throw 'The requested variant is outside the test matrix.' }
             }
             $cases = $selected
+          } elseif ([int]$env:BATCH -gt 0) {
+            $cases = @(for ($i = [int]$env:BATCH - 1; $i -lt $cases.Count; $i += 2) { $cases[$i] })
           }
           & .\tests\OnlineFixture.ps1 -Variants $cases -Server $env:SERVER -Scenario $env:SCENARIO
