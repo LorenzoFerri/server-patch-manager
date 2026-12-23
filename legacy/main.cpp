@@ -1,5 +1,6 @@
 #include "audit.h"
 #include <windows.h>
+#include <shellapi.h>
 #include <cwchar>
 #include <cstdint>
 
@@ -20,10 +21,10 @@ struct Buffer {
     }
 };
 
-int worker(const wchar_t* args) {
+int worker(const wchar_t* args, bool search) {
     wchar_t* end = nullptr;
     auto value = std::wcstoul(args, &end, 10);
-    if (!value || (*end && std::wcscmp(end, L" search"))) return 1;
+    if (!value || *end) return 1;
     HANDLE map = reinterpret_cast<HANDLE>(static_cast<uintptr_t>(value));
     auto buffer = static_cast<Buffer*>(MapViewOfFile(map, FILE_MAP_WRITE, 0, 0, sizeof(Buffer)));
     CloseHandle(map);
@@ -33,7 +34,7 @@ int worker(const wchar_t* args) {
     bool ok = readSystem(report);
     if (!ok) report.error(L"Operating system version unavailable");
     buffer->publish(report);
-    readUpdates(report, *end != 0);
+    readUpdates(report, search);
     buffer->publish(report);
     UnmapViewOfFile(buffer);
     return !ok ? 1 : report.errors ? 2 : 0;
@@ -203,15 +204,26 @@ int gui(HINSTANCE instance, int show) {
 }
 }
 
-int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, LPWSTR args, int show) {
-    if (!*args) return gui(instance, show);
-    if (!std::wcscmp(args, L"--self-test")) return selfTest() ? 0 : 1;
-    if (!std::wcsncmp(args, L"--worker ", 9)) return worker(args + 9);
-    if (!std::wcscmp(args, L"--probe")) {
+// Use Windows tokenization for quoted shortcuts, PowerShell and worker launches.
+static int dispatch(HINSTANCE instance, int show, int count, LPWSTR* args) {
+    if (count == 1) return gui(instance, show);
+    if (count == 2 && !std::wcscmp(args[1], L"--self-test")) return selfTest() ? 0 : 1;
+    if ((count == 3 || (count == 4 && !std::wcscmp(args[3], L"search"))) &&
+        !std::wcscmp(args[1], L"--worker"))
+        return worker(args[2], count == 4);
+    if (count == 2 && !std::wcscmp(args[1], L"--probe")) {
         if (!scan.start(false)) return 1;
-        // CI checks process startup, inventory and IPC. Optional capabilities
-        // such as Windows Update may be disabled on the runner.
+        // Optional Windows components may be disabled on the probe host.
         return scan.finish(WaitForSingleObject(scan.process, scan.remaining())) == 1 ? 1 : 0;
     }
     return 64;
+}
+
+int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, LPWSTR, int show) {
+    int count = 0;
+    LPWSTR* args = CommandLineToArgvW(GetCommandLineW(), &count);
+    if (!args) return 1;
+    const int result = dispatch(instance, show, count, args);
+    LocalFree(args);
+    return result;
 }

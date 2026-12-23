@@ -17,7 +17,7 @@ cl /nologo /std:c++17 /EHsc /MT /O2 /W4 /wd4996 /utf-8 ^
   /DWIN32_LEAN_AND_MEAN /DNOMINMAX /DUNICODE /D_UNICODE /D_WIN32_WINNT=0x0600 /DWINVER=0x0600 ^
   ..\..\legacy\*.cpp /Fe"..\ServerPatchLegacyAudit.exe" /link ^
   /SUBSYSTEM:WINDOWS,6.00 /MACHINE:X86 /MANIFEST:EMBED /MANIFESTINPUT:..\..\legacy\app.manifest /MANIFESTUAC:NO ^
-  user32.lib advapi32.lib netapi32.lib ole32.lib oleaut32.lib uuid.lib gdi32.lib
+  user32.lib shell32.lib advapi32.lib netapi32.lib ole32.lib oleaut32.lib uuid.lib gdi32.lib
 if errorlevel 1 exit /b 1
 dumpbin /nologo /imports ..\ServerPatchLegacyAudit.exe > imports.txt
 exit /b %errorlevel%
