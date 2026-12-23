@@ -102,10 +102,12 @@ internal static class PublisherInstallerTests
         var change = new AppChange { Before = app, Target = target };
         var endpoint = new Endpoint();
         using var client = new HttpClient(endpoint);
-        int admissions = 0, launches = 0, exit = 3010;
+        int admissions = 0, launches = 0, checks = 0, exit = 3010;
+        string staged = null;
         var installer = new PublisherInstaller(root, client, (productId, start) =>
         {
             launches++;
+            staged = start.FileName;
             Check.Equal(app.ProductId, productId, "Route by approved product identity");
             Check.Equal(launches, admissions, "Guard runs before every launch");
             Check.True(!start.UseShellExecute && start.CreateNoWindow && start.Arguments == OnlineRules.Arguments(app)
@@ -115,7 +117,13 @@ internal static class PublisherInstallerTests
             if (exit < 0) throw new IOException("Uncertain process outcome");
             return exit;
         });
-        ItemResult Apply() => installer.ApplyAsync(change, null, () => admissions++).GetAwaiter().GetResult();
+        void VerifyInstalled()
+        {
+            checks++;
+            // The execution lease is released, but cleanup has not yet started.
+            using var released = File.Open(staged, FileMode.Open, FileAccess.Read, FileShare.None);
+        }
+        ItemResult Apply() => installer.ApplyAsync(change, null, () => admissions++, VerifyInstalled).GetAwaiter().GetResult();
         void Blocked()
         {
             Check.Throws<InvalidDataException>(() => Apply(), "Reject unsafe installer input");
@@ -187,8 +195,10 @@ internal static class PublisherInstallerTests
             target.FileName = "installer.exe";
         }
         endpoint.Reply = url => url.AbsoluteUri == Source ? Redirect(Release) : Download(image);
+        Check.Throws<ArgumentNullException>(() => installer.ApplyAsync(change, null, () => admissions++, null)
+            .GetAwaiter().GetResult(), "Require the inventory check before installation");
         Check.Throws<InvalidOperationException>(() => installer.ApplyAsync(change, null,
-            () => throw new InvalidOperationException("Maintenance window expired")).GetAwaiter().GetResult(),
+            () => throw new InvalidOperationException("Maintenance window expired"), VerifyInstalled).GetAwaiter().GetResult(),
             "Recheck the window after download");
         Check.True(launches == 0 && Directory.GetFileSystemEntries(root).Length == 0, "Failed guard cleans staging");
         foreach (int code in new[] { 0, 3010, 1641, 1603, -1 })
@@ -200,6 +210,36 @@ internal static class PublisherInstallerTests
             Check.Equal(0, Directory.GetFileSystemEntries(root).Length, "Remove staged installer after execution");
         }
         Check.Equal(5, launches, "Exactly one execution per verified and admitted update");
+        Check.Equal(2, checks, "Only completed installs with exit 0 or 3010 require inventory verification");
+        exit = 0;
+        var blockedFile = installer.ApplyAsync(change, null, () => admissions++, () =>
+        {
+            // Force File.Delete to fail on both Windows and Mono without changing permissions.
+            File.Delete(staged);
+            Directory.CreateDirectory(staged);
+        }).GetAwaiter().GetResult();
+        Check.True(!blockedFile.Success && blockedFile.RequiredReview && !blockedFile.Restart && blockedFile.Code == "0" &&
+            blockedFile.Message.Contains("Versione verificata.") && blockedFile.Message.Contains(staged) &&
+            blockedFile.Message.Contains("HRESULT 0x") && Directory.Exists(staged),
+            "Report an installer path that cannot be deleted without removing its replacement. " + blockedFile.Message);
+        exit = 3010;
+        foreach (bool rejectVersion in new[] { false, true })
+        {
+            string marker = null;
+            var result = installer.ApplyAsync(change, null, () => admissions++, () =>
+            {
+                VerifyInstalled();
+                marker = Path.Combine(Path.GetDirectoryName(staged), "extra.txt");
+                File.WriteAllText(marker, "Do not remove unrelated files");
+                if (rejectVersion) throw new InvalidOperationException("Versione inattesa.");
+            }).GetAwaiter().GetResult();
+            Check.True(!result.Success && result.RequiredReview && result.Restart && result.Code == "3010" &&
+                result.Message.Contains(rejectVersion ? "Versione inattesa." : "Versione verificata.") &&
+                result.Message.Contains("Pulizia della cartella temporanea") && result.Message.Contains("3010") &&
+                result.Message.Contains("HRESULT 0x") && result.Message.Contains("attributi"),
+                "A cleanup failure preserves the inventory outcome and restart requirement. " + result.Message);
+            Check.True(!File.Exists(staged) && File.Exists(marker), "Delete only the staged installer");
+        }
         Everything(root, image);
         SelfExtractors(root, image);
     }
@@ -224,9 +264,11 @@ internal static class PublisherInstallerTests
                 pendingPath = start.FileName;
                 throw new InstallerProcess.PendingException(start.WorkingDirectory, new TimeoutException());
             }, findProcesses: _ => Array.Empty<RunningProcess>());
-            var result = installer.ApplyAsync(change, null, () => { }).GetAwaiter().GetResult();
-            Check.True(!result.Success && result.RequiredReview && File.Exists(pendingPath),
+            bool verified = false;
+            var result = installer.ApplyAsync(change, null, () => { }, () => verified = true).GetAwaiter().GetResult();
+            Check.True(!result.Success && result.RequiredReview && !verified && File.Exists(pendingPath),
                 "A pending child requires review and keeps its protected installer");
+            using var released = File.Open(pendingPath, FileMode.Open, FileAccess.Read, FileShare.None);
         }
     }
 
@@ -252,7 +294,8 @@ internal static class PublisherInstallerTests
         }
         var installer = new PublisherInstaller(root, client, (_, _) => { pid = nextPid; return exit; },
             ReadService, name => name == "everything64" ? Array.Empty<RunningProcess>() : processes);
-        ItemResult Apply() => installer.ApplyAsync(change, null, () => { }).GetAwaiter().GetResult();
+        int checks = 0;
+        ItemResult Apply() => installer.ApplyAsync(change, null, () => { }, () => checks++).GetAwaiter().GetResult();
         void Block(string reason) => Check.Throws<InvalidOperationException>(() => installer.CheckIdle("everything"), reason);
 
         Check.True(Apply().Success, "The Everything service is optional");
@@ -290,5 +333,6 @@ internal static class PublisherInstallerTests
             Check.True(!result.Success && result.RequiredReview && result.Message.Contains("servizio Everything") &&
                 result.Restart == (code == 3010), "A previously running service must be running after exit " + code);
         }
+        Check.Equal(2, checks, "A failed service check cannot be overwritten by inventory verification");
     }
 }

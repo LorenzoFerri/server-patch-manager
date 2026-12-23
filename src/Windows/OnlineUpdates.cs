@@ -244,23 +244,10 @@ public sealed class OnlineUpdates : IOnlineUpdates, IDisposable
         await ValidateAsync(change, CancellationToken.None).ConfigureAwait(false);
         // A new registration can appear during the network request for the approved manifest.
         if (change.IsInstall) CheckInventory(change, false);
-        var result = await installer.ApplyAsync(change, progress, () =>
+        return await installer.ApplyAsync(change, progress, () =>
         {
             CheckInventory(change, false);
             beforeInstall();
-        }).ConfigureAwait(false);
-        if (!result.Success) return result;
-        try
-        {
-            CheckInventory(change, true);
-            result.Message = result.Restart ? "Versione verificata. Riavvio necessario." : "Versione verificata.";
-        }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
-        {
-            result.Success = false;
-            result.RequiredReview = true;
-            result.Message = ex.Message;
-        }
-        return result;
+        }, () => CheckInventory(change, true)).ConfigureAwait(false);
     }
 }

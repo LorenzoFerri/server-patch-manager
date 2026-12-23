@@ -95,8 +95,10 @@ internal sealed class PublisherInstaller
         return matched;
     }
 
-    internal async Task<ItemResult> ApplyAsync(AppChange change, Action<ProgressEvent> progress, Action beforeInstall)
+    internal async Task<ItemResult> ApplyAsync(AppChange change, Action<ProgressEvent> progress, Action beforeInstall,
+        Action verifyInstalled)
     {
+        if (verifyInstalled == null) throw new ArgumentNullException(nameof(verifyInstalled));
         var app = change.Before;
         var target = change.Target;
         if (app.Installer is not ("exe" or "msi") || target.FileName != "installer." + app.Installer ||
@@ -106,28 +108,28 @@ internal sealed class PublisherInstaller
         StoreDirectory.VerifyDirectory(root);
         var directory = StoreDirectory.Create(Path.Combine(root, "Installer-" + Guid.NewGuid().ToString("N")));
         var path = Path.Combine(directory, target.FileName);
-        bool starting = false, pending = false;
+        bool starting = false;
+        Exception failure = null;
         try
         {
+            var command = Command(app, path);
+            progress?.Invoke(new ProgressEvent { Stage = "Download", Message = $"{app.Name} {target.Version}" });
             try
             {
-                var command = Command(app, path);
-                progress?.Invoke(new ProgressEvent { Stage = "Download", Message = $"{app.Name} {target.Version}" });
-                try
-                {
-                    await DownloadAsync(app, new Uri(target.Source, UriKind.Absolute), path).ConfigureAwait(false);
-                }
-                catch (OperationCanceledException error)
-                {
-                    throw new IOException("Tempo scaduto durante il download dal sito del produttore.", error);
-                }
-                catch (HttpRequestException error)
-                {
-                    throw new IOException("Connessione al sito del produttore non riuscita. Verifica rete, proxy e TLS.", error);
-                }
-                StoreDirectory.VerifyFile(path);
-                // Deny writes and replacement from verification through installer exit.
-                using var file = File.OpenRead(path);
+                await DownloadAsync(app, new Uri(target.Source, UriKind.Absolute), path).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException error)
+            {
+                throw new IOException("Tempo scaduto durante il download dal sito del produttore.", error);
+            }
+            catch (HttpRequestException error)
+            {
+                throw new IOException("Connessione al sito del produttore non riuscita. Verifica rete, proxy e TLS.", error);
+            }
+            StoreDirectory.VerifyFile(path);
+            // Deny writes and replacement from verification through installer exit.
+            using (var file = File.OpenRead(path))
+            {
                 Verify(file, app.Installer, target.Hash);
                 if (app.ProductId == "putty") PuttyMsi.Verify(change, path);
                 bool serviceWasRunning = CheckIdle(app.ProductId);
@@ -143,13 +145,10 @@ internal sealed class PublisherInstaller
                 result.Success = code is 0 or 3010;
                 result.Restart = code is 3010 or 1641 or 350 or 1604;
                 result.RequiredReview = !result.Success;
-                result.Message = code switch
-                {
-                    0 => "Installazione completata.",
-                    3010 => "Installazione completata. È necessario riavviare il server.",
-                    1641 => "Il programma di installazione ha richiesto il riavvio. Verifica il server manualmente.",
-                    _ => $"Il programma di installazione ha restituito il codice {code}. Verifica l’installazione prima di continuare."
-                };
+                if (!result.Success)
+                    result.Message = code == 1641
+                        ? "Il programma di installazione ha richiesto il riavvio. Verifica il server manualmente."
+                        : $"Il programma di installazione ha restituito il codice {code}. Verifica l’installazione prima di continuare.";
                 if (result.Success && serviceWasRunning && !everythingService().HasValue)
                 {
                     result.Success = false;
@@ -157,27 +156,55 @@ internal sealed class PublisherInstaller
                     result.Message = "Il servizio Everything era attivo prima dell’aggiornamento e ora è fermo o assente. Verifica il servizio.";
                 }
             }
-            catch (InstallerProcess.PendingException)
+            if (result.Success)
             {
-                pending = true;
-                throw;
-            }
-            finally
-            {
-                if (!pending)
-                {
-                    File.Delete(path);
-                    Directory.Delete(directory);
-                }
+                verifyInstalled();
+                result.Message = result.Restart ? "Versione verificata. Riavvio necessario." : "Versione verificata.";
             }
         }
-        catch (Exception error) when (starting && error is not OutOfMemoryException)
+        catch (Exception error)
         {
+            failure = error;
+            if (!starting || error is OutOfMemoryException) throw;
             result.Success = false;
             result.RequiredReview = true;
-            result.Message = "Verifica l’installazione e la cartella temporanea. " + error.Message;
+            result.Message = error.Message;
+        }
+        finally
+        {
+            if (failure is not InstallerProcess.PendingException)
+                Cleanup(directory, path, result, starting ? null : failure);
         }
         return result;
+    }
+
+    private static void Cleanup(string directory, string path, ItemResult result, Exception preflightFailure)
+    {
+        string current = directory;
+        try
+        {
+            StoreDirectory.VerifyDirectory(directory);
+            current = path;
+            File.Delete(path);
+            current = directory;
+            Directory.Delete(directory);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            string attributes;
+            try { attributes = File.GetAttributes(current).ToString(); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+            {
+                attributes = "non disponibili";
+            }
+            string exit = result.Code.Length > 0 ? $" Codice di uscita del programma di installazione {result.Code}." : "";
+            string detail = $"Pulizia della cartella temporanea non riuscita.{exit} {current} " +
+                $"(HRESULT 0x{error.HResult:X8}, attributi {attributes}). {error.Message}";
+            if (preflightFailure != null) throw new IOException(preflightFailure.Message + " " + detail, preflightFailure);
+            result.Success = false;
+            result.RequiredReview = true;
+            result.Message += " " + detail;
+        }
     }
 
     private async Task DownloadAsync(AppInfo app, Uri url, string path)
