@@ -2,6 +2,12 @@ name: Application install and upgrade lab
 on:
   workflow_dispatch:
     inputs:
+      pool:
+        type: choice
+        description: Server Core versions (older images require Hyper-V isolation)
+        options: ['current', 'legacy']
+        default: current
+        required: true
       variants:
         description: Comma-separated IDs from ApplicationMatrix.txt. Leave blank for the full list.
         type: string
@@ -13,8 +19,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        server: ['2022', '2025']
-    runs-on: windows-${{ matrix.server }}
+        server: ${{ fromJSON(inputs.pool == 'legacy' && '["2016","2019"]' || '["2022","2025"]') }}
+    runs-on: ${{ matrix.server == '2025' && 'windows-2025' || 'windows-2022' }}
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v7.0.1

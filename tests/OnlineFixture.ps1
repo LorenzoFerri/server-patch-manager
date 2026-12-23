@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string[]]$Variants,
-    [Parameter(Mandatory)][ValidateSet('2022','2025')][string]$Server
+    [Parameter(Mandatory)][ValidateSet('2016','2019','2022','2025')][string]$Server
 )
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:SPM_RUNNER -ne 'github-hosted') {
@@ -13,12 +13,18 @@ $payload = (Resolve-Path "$PSScriptRoot\bin\Release\net462").Path
 $image = "mcr.microsoft.com/windows/servercore:ltsc$Server"
 docker pull $image
 if ($LASTEXITCODE -ne 0) { throw 'The matching Windows Server Core image is unavailable.' }
+$expected = @{ '2016' = '14393'; '2019' = '17763'; '2022' = '20348'; '2025' = '26100' }[$Server]
+$isolation = if ($Server -in '2016','2019') { 'hyperv' } else { 'process' }
+if ($isolation -eq 'hyperv') {
+    docker run --rm --isolation=hyperv $image cmd.exe /c ver
+    if ($LASTEXITCODE -ne 0) { throw "Cannot start the Server $Server guest with Hyper-V isolation. No application was tested." }
+}
 $failed = @()
 $results = @("### Windows Server Core $Server", '', '| Variant | Result |', '| --- | --- |')
 foreach ($variant in $Variants) {
     if ($variant -notmatch '^spm\.[a-z0-9-]+\.x(86|64)\.(it\.|en-us\.)?(exe|msi)$') { throw "Invalid variant $variant" }
     Write-Host "::group::$variant"
-    $output = docker run --rm --env SPM_DISPOSABLE_ONLINE=1 --volume "$($payload):C:\Payload:ro" $image C:\Payload\ServerPatch.Tests.exe --online-fixture $variant 2>&1
+    $output = docker run --rm --isolation=$isolation --env SPM_EXPECTED_BUILD=$expected --env SPM_DISPOSABLE_ONLINE=1 --volume "$($payload):C:\Payload:ro" $image C:\Payload\ServerPatch.Tests.exe --online-fixture $variant 2>&1
     $code = $LASTEXITCODE
     $output | ForEach-Object { Write-Host "$_" }
     Write-Host '::endgroup::'

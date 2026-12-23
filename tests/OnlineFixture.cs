@@ -32,18 +32,21 @@ internal static class OnlineFixture
         using var user = WindowsIdentity.GetCurrent();
         var build = Registry.GetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion",
             "CurrentBuildNumber", "") as string;
-        Check.True(new WindowsPrincipal(user).IsInRole(WindowsBuiltInRole.Administrator) &&
-            build is "20348" or "26100", "Expected an elevated disposable Server 2022 or 2025 machine.");
+        Check.True(new WindowsPrincipal(user).IsInRole(WindowsBuiltInRole.Administrator),
+            "Expected an elevated disposable server.");
         if (desktop)
         {
-            Check.True(Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true" &&
+            Check.True((build is "20348" or "26100") &&
+                Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true" &&
                 Environment.GetEnvironmentVariable("SPM_DISPOSABLE_DESKTOP") == "github-hosted" &&
                 Environment.GetEnvironmentVariable("RUNNER_OS") == "Windows",
                 "Desktop installation requires a disposable GitHub-hosted runner.");
         }
         else
         {
-            Check.True(Environment.GetEnvironmentVariable("SPM_DISPOSABLE_ONLINE") == "1" &&
+            Check.True((build is "14393" or "17763" or "20348" or "26100") &&
+                build == Environment.GetEnvironmentVariable("SPM_EXPECTED_BUILD") &&
+                Environment.GetEnvironmentVariable("SPM_DISPOSABLE_ONLINE") == "1" &&
                 user.User?.Value == "S-1-5-93-2-1", "Only ContainerAdministrator in a disposable Windows image.");
         }
         Console.WriteLine($"Windows Server build {build}. Test mode {(desktop ? "WinForms" : "clean container")}.");
