@@ -40,7 +40,7 @@ internal static class DesktopRun
     [DllImport("user32.dll")] private static extern IntPtr GetActiveWindow();
     [DllImport("user32.dll")] private static extern bool PostMessage(IntPtr hwnd, uint message, IntPtr w, IntPtr l);
 
-    internal enum Scenario { Online, PrepareArchive, ArchiveUpgrade }
+    internal enum Scenario { Online, PrepareArchive, ArchiveInstall, ArchiveUpgrade }
 
     // Both windows in the archive case have their own session, watcher and controls.
     // Keep one STA message loop alive across the handoff between them.
@@ -70,7 +70,7 @@ internal static class DesktopRun
     internal static async Task<string> ExerciseAsync(IConsoleService service, string variantId, Func<Task> completed,
         AppInfo baseline, Scenario scenario = Scenario.Online)
     {
-        bool archived = scenario == Scenario.ArchiveUpgrade;
+        bool archived = scenario is Scenario.ArchiveInstall or Scenario.ArchiveUpgrade;
         using var host = new Panel { Width = 1280, Height = 820 };
         host.CreateControl();
         using var form = new MainWindow(service)
@@ -183,7 +183,7 @@ internal static class DesktopRun
         async Task<string> FirstInstall()
         {
             Click(form, "Applicazioni");
-            await Command(() => Click(form, "Installa applicazione…"));
+            await Command(() => Click(form, archived ? "Installa da archivio…" : "Installa applicazione…"));
             var choices = Visible<ComboBox>(form).Single(c => c.AccessibleName == "Applicazione da installare");
             choices.SelectedValue = variantId;
             var product = choices.SelectedItem as AppInfo;
@@ -191,7 +191,7 @@ internal static class DesktopRun
             await Command(() => Click(form, "Aggiungi al piano"));
             var summary = Visible<Label>(form).Single(l => l.AccessibleName == "Riepilogo aggiornamenti").Text;
             var fields = summary.Split(new[] { "    " }, StringSplitOptions.None);
-            Check.True(fields.Length == 4 && fields[0] == "Nuova installazione" && fields[1] == product.Name &&
+            Check.True(fields.Length == 4 && fields[0] == (archived ? "Nuova installazione da archivio" : "Nuova installazione") && fields[1] == product.Name &&
                 Versions.Valid(fields[2]) && fields[3] == product.Architecture, "Unexpected new installation summary.");
             await Submit("", fields[2], product.Advanced);
             return fields[2];
@@ -201,6 +201,7 @@ internal static class DesktopRun
         {
             await Command(form.Show, initial: true);
             string installed = baseline == null ? await FirstInstall() : baseline.Version;
+            if (scenario == Scenario.ArchiveInstall) return installed;
             if (scenario == Scenario.PrepareArchive)
             {
                 await Command(() => Click(form, "Archivio"));

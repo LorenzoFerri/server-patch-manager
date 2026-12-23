@@ -52,7 +52,7 @@ public sealed class OnlineUpdates : IOnlineUpdates, IDisposable
         };
         client.DefaultRequestHeaders.UserAgent.ParseAdd("ServerPatchManager/" + typeof(OnlineUpdates).Assembly.GetName().Version);
         installer = new PublisherInstaller(root, client);
-        archive = new PackageArchive(root, build, os64, LatestReleaseAsync, installer);
+        archive = CreateArchive(root, Latest);
     }
 
     public void Dispose() => client.Dispose();
@@ -135,8 +135,8 @@ public sealed class OnlineUpdates : IOnlineUpdates, IDisposable
 
     // A portable archive records exactly the manifest used for selection. The destination
     // will apply its own platform and installer rules to the same bytes without HTTP.
-    private Task<CatalogRelease> LatestReleaseAsync(AppInfo app, CancellationToken token) =>
-        FindReleaseAsync(app, Latest, token);
+    internal PackageArchive CreateArchive(string root, Func<AppInfo, IReadOnlyList<string>, string> select) =>
+        new PackageArchive(root, build, os64, (app, token) => FindReleaseAsync(app, select, token), installer);
 
     private async Task<CatalogRelease> FindReleaseAsync(AppInfo app,
         Func<AppInfo, IReadOnlyList<string>, string> select, CancellationToken token)

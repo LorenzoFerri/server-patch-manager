@@ -14,6 +14,27 @@ Le correzioni successive a questa anteprima sono disponibili nelle [build di svi
 
 Alla chiusura il programma rimuove la copia temporanea dell’app. Impostazioni, cronologia, rapporti e copie necessarie agli interventi pianificati rimangono in `%ProgramData%\ServerPatchManager`. Prima di cambiare versione, completa o annulla gli interventi in sospeso con la versione che li ha creati.
 
+## Nome e ruoli del server
+
+Nella versione di sviluppo **Server → Aggiorna dati** mostra il nome commerciale dichiarato da Windows e aggiorna due voci distinte, **Ruolo nel dominio** e **Host Hyper-V**. Il piano mostra le autorizzazioni di entrambi quando le due funzioni coesistono. Se Windows non conferma i ruoli, puoi esaminare l’anteprima ma l’autorizzazione rimane bloccata. Controlla le righe **Attenzione** nella pagina Server.
+
+## Archivio delle applicazioni
+
+Disponibile dalla build di sviluppo **0.3.0-preview.2**. È facoltativo. La ricerca online e l’installazione diretta continuano a funzionare senza preparare un archivio.
+
+1. Apri **Archivio**, filtra per nome e spunta le varianti desiderate. Controlla architettura, formato e lingua. Puoi scegliere anche un programma assente. Le spunte restano attive quando cambi filtro.
+2. Premi **Scarica selezionati**. L’applicazione cerca su WinGet, scarica dal produttore e verifica i file. Leggi l’esito di ciascuna variante. **Aggiorna archivio** ricontrolla le varianti già archiviate. I pacchetti completati restano disponibili se interrompi il download.
+3. Per aggiornare un programma già presente scegli **Cerca in archivio**. Seleziona la proposta, apri **Rivedi piano** e controlla che l’origine sia **Archivio locale**. Per un programma assente usa **Installa da archivio…** e **Aggiungi al piano**.
+4. Verifica la versione e l’impronta SHA-256 e autorizza l’intervento. La verifica finale confronta la versione installata con quella approvata. Gli interventi pianificati mantengono la stessa origine.
+
+### Trasferire i pacchetti tra server
+
+Sul server di origine usa **Esporta archivio…** e scegli un nuovo nome. Lo ZIP contiene solo l’indice, i manifesti WinGet e gli installer. Comunica l’impronta SHA-256 dell’intero ZIP tramite un canale separato e fidato. Sul server di destinazione scegli **Importa archivio…**, seleziona il file e incolla l’impronta ricevuta. Chiunque possa sostituire sia lo ZIP sia il valore di confronto può far apparire autentico un archivio alterato.
+
+Il programma controlla nuovamente le regole dei prodotti e l’integrità dei file compatibili prima di pubblicare il nuovo indice. Le varianti incompatibili con il server vengono ignorate. Una versione precedente a quella già archiviata o un’impronta differente per la stessa versione bloccano l’importazione. Il nuovo formato ZIP è specifico di Server Patch Manager. Le cartelle di RAMDAC 0.5 usano un formato diverso.
+
+La copia locale si trova in `%ProgramData%\ServerPatchManager\Archive`. Per usarla sullo stesso server non occorrono esportazione e importazione. La ricerca in archivio mantiene l’origine locale anche se manca un file. **Server → Cerca aggiornamenti** avvia invece una ricerca online. Windows Update, Acronis e gli eventuali servizi del produttore hanno connessioni proprie.
+
 ## Installare un programma assente
 
 Apri **Applicazioni → Installa applicazione…** e scegli il prodotto, l’architettura, il formato e la lingua tra le varianti proposte. Con **Aggiungi al piano** il programma cerca la versione stabile sul catalogo WinGet e prepara un piano dedicato. Se hai già selezionato altre operazioni ti chiede di confermare la sostituzione. Una ricerca non riuscita lascia intatta la selezione precedente.
@@ -52,4 +73,4 @@ Per le applicazioni il programma consulta il [catalogo pubblico WinGet](https://
 
 Se GitHub segnala di aver raggiunto il [limite di richieste](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api), il programma sospende le altre ricerche online della scansione. Se disponibili, mostra l’orario UTC di ripristino o i secondi di attesa. Ripeti **Cerca online** dopo l’intervallo indicato. Un accesso negato senza indicazioni di limite viene mostrato separatamente.
 
-Su **2008 SP2 a 32 bit** le regole prevedono 7-Zip, Everything e WinMerge. Nel test su build 6003 la ricerca di 7-Zip si è fermata prima del download. GitHub ha rifiutato la negoziazione TLS anche con TLS 1.2 attivo. La [compatibilità TLS di .NET Framework](https://learn.microsoft.com/en-us/dotnet/framework/network-programming/tls) dipende anche dalle funzionalità di Windows. Non disattivare i controlli sui certificati. Puoi controllare separatamente **Windows Update → Scansiona Windows** se hai un’origine compatibile.
+Su **2008 SP2 a 32 bit** le regole prevedono 7-Zip, Everything e WinMerge. Nel test su build 6003 GitHub ha rifiutato la negoziazione TLS anche con TLS 1.2 attivo. La [compatibilità TLS di .NET Framework](https://learn.microsoft.com/en-us/dotnet/framework/network-programming/tls) dipende anche dalle funzionalità di Windows. Mantieni attivi i controlli sui certificati. Nella [prova senza rete](windows-lab.md#server-2008-x86-guest) abbiamo installato e aggiornato 7-Zip x86 importando pacchetti scaricati su un sistema con accesso a WinGet. Puoi controllare separatamente **Windows Update → Scansiona Windows** se hai un’origine compatibile.

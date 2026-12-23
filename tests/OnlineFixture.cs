@@ -16,7 +16,7 @@ namespace ServerPatch.Tests;
 
 // No installers, versions, URLs, digests or switches are supplied by this test.
 // Only a disposable lab may prefer the previous stable release for an empty machine.
-internal static class OnlineFixture
+internal static partial class OnlineFixture
 {
     private static string SelectFirstInstall(AppInfo app, IReadOnlyList<string> versions)
     {

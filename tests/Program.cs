@@ -36,6 +36,12 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        if (args.Length == 2 && args[0] == "--export-archive-2008" ||
+            args.Length == 4 && args[0] == "--desktop-archive-2008")
+        {
+            try { OnlineFixture.LegacyArchive(args); return 0; }
+            catch (Exception error) { Console.Error.WriteLine(error); return 1; }
+        }
         if (args.Length == 2 && args[0] is "--launch-test-child" or "--signal-test-event")
             return PublisherInstallerTests.RunProcessFixture(args[0] == "--launch-test-child", args[1]);
         if (args.Length == 2 && args[0] == "--desktop-candidates")

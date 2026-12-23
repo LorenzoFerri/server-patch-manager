@@ -14,9 +14,15 @@ La versione di prova è priva di firma digitale. Usala prima in una macchina vir
 
 Per una nuova installazione scegli **Applicazioni → Installa applicazione…**, seleziona la variante e premi **Aggiungi al piano**. Controlla la versione prima di autorizzare l’intervento.
 
+### Novità su `main` per la preview 0.3.0-preview.2
+
+La pagina **Server** mostra il nome commerciale di Windows. Il ruolo nel dominio e la funzione di host Hyper-V sono verificati separatamente. Un controller di dominio può anche ospitare macchine virtuali. Il piano mostra le autorizzazioni pertinenti al server rilevato.
+
+In **Archivio** puoi scaricare gli installer senza avviarli, aggiornare la raccolta e trasferire i pacchetti tramite uno ZIP. Sullo stesso server bastano **Scarica selezionati** e **Cerca in archivio**. La [guida all’archivio](docs/setup.md#archivio-delle-applicazioni) spiega come verificare e importare lo ZIP su un altro server. Il percorso online resta disponibile direttamente nello stesso EXE.
+
 **Copertura parziale.** Durante lo sviluppo della preview pubblica, su Server 2022 e 2025 hanno completato installazione e aggiornamento 8 profili dall’interfaccia e altri 7 dai componenti del programma. Le prove successive su `main` hanno confermato anche PuTTY e WinRAR italiano su entrambi i desktop. Gli [esiti per applicazione](docs/application-tests.md) distinguono le due versioni e i casi ancora aperti.
 
-**Windows Server 2008 SP2 a 32 bit.** Nella [prova reale](docs/windows-lab.md#server-2008-x86-guest) l’interfaccia e i controlli locali funzionano con i [prerequisiti indicati](docs/setup.md#requisiti-del-server). La ricerca di 7-Zip si ferma durante la connessione TLS a GitHub. La preview pubblica richiede KB956250 separatamente se manca il componente condiviso di .NET. La build di sviluppo lo include.
+**Windows Server 2008 SP2 a 32 bit.** Nella [prova reale](docs/windows-lab.md#server-2008-x86-guest) con i [prerequisiti indicati](docs/setup.md#requisiti-del-server), la build di sviluppo ha installato 7-Zip x86 26.05 e l’ha aggiornato alla 26.06 da archivio senza rete. La ricerca diretta su GitHub resta bloccata dalla negoziazione TLS. La preview pubblica richiede KB956250 separatamente se manca il componente condiviso di .NET. La build di sviluppo lo include.
 
 ![Schermata Server in italiano con dati di prova](docs/server.png)
 
@@ -26,6 +32,7 @@ Server Patch Manager is a Windows Forms desktop application for local maintenanc
 
 - **Windows Update** uses Windows Update Agent with the server’s configured source, including WSUS. It covers applicable operating system, Defender and approved SQL Server updates.
 - **Applicazioni → Cerca online** reads the [WinGet community catalog](https://github.com/microsoft/winget-pkgs) directly from the server. It downloads installers from [approved locations](src/Windows/OnlineRules.cs) only after authorization. The server needs HTTPS access to GitHub and the selected download sites.
+- **Archivio** stores WinGet manifests and verified installers in a protected local directory. The optional ZIP transfer requires the SHA-256 digest of the whole ZIP from a trusted independent channel. Offline installation uses the same inventory, platform checks, approvals and post-install verification as the online path.
 - **Piano di intervento** shows a preview and requires confirmation of backup and recovery readiness. The optional [Acronis check](docs/backup.md) helps evaluate backup status. Keep the application open during immediate work. Immediate jobs never request a restart.
 - **Sessioni** tracks progress and recovery. Scheduled jobs run as SYSTEM under Task Scheduler. A scheduled restart requires separate approval. Sign out of RDP if a restart is planned. Closing a connection may leave the session signed in.
 
@@ -42,7 +49,7 @@ Server Patch Manager is a Windows Forms desktop application for local maintenanc
 
 Maintenance requires a full, non-clustered server with a desktop and at least 10 GiB free on the system drive. The container tests exercise the update adapter in isolation on x64 Windows. Live Windows patch installation and maintenance reboots still need end-to-end testing. Updates for old releases depend on what the configured service and publishers still provide.
 
-The Italian interface uses numeric Windows builds and roles, SIDs, service identifiers, UTC and update revisions for decisions. Product names, publisher licenses and system messages can retain their original language. The guide covers the commands on all seven pages and also follows keyboard focus.
+The Italian interface uses numeric Windows builds and roles, SIDs, service identifiers, UTC and update revisions for decisions. Product names, publisher licenses and system messages can retain their original language. The guide covers the commands on all eight pages and also follows keyboard focus.
 
 [Product rules](src/Core/Products.cs) check the installation’s identity, scope, version, architecture, format and channel. Upgrades require a recognized machine-wide installation. Fresh installs require a supported variant, no conflicting registration and a separate approved plan. Unsupported products, ambiguous variants and per-user installs stay visible for review. The app rechecks the exact approved release and SHA-256 before execution, uses local installer arguments and verifies the resulting inventory. Metadata and installer availability depend on GitHub and the publisher. A matching digest alone cannot establish publisher trust. HTTPS access is required for the operator and for SYSTEM when scheduling online updates. VLC uses a fixed VideoLAN mirror at `ftp.fau.de`.
 

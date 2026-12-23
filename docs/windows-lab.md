@@ -1,6 +1,6 @@
 # Windows Server lab protocol
 
-**Full Windows patching and reboot cycles remain unverified.** Desktop maintenance has yet to be tested on Windows Server 2008 through 2019. Component results on Server Core guests are listed separately in the [application results](application-tests.md). Use isolated, restorable machines and keep console access.
+**Full Windows patching and reboot cycles remain unverified.** Application tests include an offline upgrade in a Server 2008 SP2 x86 guest and desktop runs on Server 2022 and 2025. Component results on Server Core guests are listed separately in the [application results](application-tests.md). Use isolated, restorable machines and keep console access.
 
 ## Evidence and limits
 
@@ -31,6 +31,8 @@ The local QEMU/KVM guest ran the public 0.3.0-preview.1 executable under 32-bit 
 | After applying [KB956250](https://www.catalog.update.microsoft.com/ScopedViewInline.aspx?updateid=6d5bd96f-c862-4888-9edd-3514384cbd8f) x86 with WUSA and rebooting | The native loader reported version 4.0.31106.0. Both the public preview and the [development launcher](https://github.com/LorenzoFerri/server-patch-manager/actions/runs/51248624066) passed the portable probe and opened in Italian on English Windows at 800 × 600. The guide collapsed and reopened. KB956250 was already installed when the new launcher ran. A clean installation of all prerequisites through that launcher is still pending. |
 | Local suite with native integration | 1,677 checks and zero failed suites on build 6003. The native probes were read-only. No Windows patch or reboot was initiated by the application. |
 | Online WinForms test for 7-Zip x86 EXE | With 7-Zip absent, **Aggiungi al piano** reached the live WinGet lookup. The connection to `api.github.com` failed during the TLS handshake. No installer was downloaded. Installation and upgrade remain unverified. |
+| Offline WinForms test for 7-Zip x86 EXE | With the virtual NIC removed, a fresh install of 26.05 and an upgrade to 26.06 from separate imported archives both returned code 0. The worker verified both versions. The installed executable reported 26.06 x86. |
+| [Portable application](https://github.com/LorenzoFerri/server-patch-manager/actions/runs/51312305690) after the offline test | The server page showed Windows Server 2008 Enterprise, standalone role and Hyper-V absent. The archive showed 26.06 in both version columns. The actual export dialog produced a ZIP and digest. The import dialog accepted a verified archive and reported one package. |
 
 The isolated lab forwarded encrypted traffic only to `api.github.com`, `raw.githubusercontent.com`, `github.com` and `release-assets.githubusercontent.com`. Each returned TLS alert 40 immediately after the guest's TLS 1.2 ClientHello, before certificate verification. The development build reports this failure separately from an untrusted certificate. The guest's trust store was left unchanged.
 
@@ -42,6 +44,16 @@ ServerPatch.Tests.exe --desktop-lab-2008 spm.7zip.x86.exe
 ~~~
 
 This test uses the same WinForms driver as the desktop workflow. It accepts only 7-Zip and WinMerge x86 EXE variants on that guest. Both must be absent when testing their respective first installation. Use a clean test state for each case. A successful portable probe or a failed HTTPS request gives no evidence of a successful upgrade.
+
+### Reproduce the separate offline test
+
+Run `ServerPatch.Tests.exe --export-archive-2008 <empty-directory>` on a connected lab system with the compiled tests. This fixture uses the application catalog, transfer and verification code with the 6003 x86 target profile. Only the fixture selects the previous stable release for the first ZIP. Record both SHA-256 digests separately. Place `prior.zip`, `current.zip` and the test build on read-only media. Start the same licensed disposable VM from a clean snapshot without a network interface. In the elevated guest set the lab opt-in above and run the following command with the recorded digests.
+
+~~~bat
+ServerPatch.Tests.exe --desktop-archive-2008 D:\ <prior-sha256> <current-sha256>
+~~~
+
+The [driver](../tests/LegacyArchive.cs) uses the production import service and the WinForms plan, verifies each registered version and rejects any package HTTP request. The desktop CI runs a [separate archive scenario](../tests/OnlineFixture.cs) on 2022 and 2025 with WinMerge. The initial version is installed online. The UI then downloads the current version, the service exports and imports the ZIP into an empty private store, and the UI searches and upgrades offline.
 
 ## Reproduce an application case
 
@@ -70,7 +82,7 @@ This table tracks real maintenance runs on desktop installations. Use the same p
 
 | Windows Server | Build | Architecture | Windows Update | Application upgrades |
 | --- | --- | --- | --- | --- |
-| 2008 SP2 | 6002, 6003 | x86 | Pending | [7-Zip lookup blocked by TLS](#server-2008-x86-guest) |
+| 2008 SP2 | 6002, 6003 | x86 | Pending | [7-Zip archive upgrade passed on 6003. Online lookup blocked by TLS.](#server-2008-x86-guest) |
 | 2008 SP2 | 6002, 6003 | x64 | Pending | Pending, limited catalog |
 | 2008 R2 SP1 | 7601 | x64 | Pending | Pending |
 | 2012 | 9200 | x64 | Pending | Pending |
@@ -92,7 +104,7 @@ Run each target in English and Italian. Repeat representative cases in German an
 
 Restore between independent cases. Record each session ID and preserve sanitized evidence before reverting.
 
-1. Choose **Server → Cerca aggiornamenti**. Check the Windows and application summaries separately and verify the proposed standard selection. Open all seven views. Filter and sort selections, verify hidden choices in the plan, cancel confirmation and check for zero changes. Round-trip a profile and reject an invalid reserve.
+1. Choose **Server → Cerca aggiornamenti**. Check the Windows and application summaries separately and verify the proposed standard selection. Open all eight views. Filter and sort selections, verify hidden choices in the plan, cancel confirmation and check for zero changes. Round-trip a profile and reject an invalid reserve.
 2. Scan Windows Update and WSUS separately. Check SQL consent, license changes, exclusive updates and withdrawn revisions. Install one approved patch immediately. Compare progress, results, installed revision and restart flags with Windows. Expect no application-initiated restart.
 3. Upgrade one recognized machine-wide application directly. Compare architecture, locale, installer format, approved URL and SHA-256 with the [WinGet manifest](https://github.com/microsoft/winget-pkgs). Verify the installed version. On 2008 SP2 x86 test 7-Zip, Everything and WinMerge separately. Record unsupported, ambiguous or missing variants without claiming an upgrade. Test changes to the approved manifest, a digest mismatch, an unapproved redirect and a running application. No installer should start in these cases.
 4. Schedule and cancel a plan. Repeat with a restart-required update. Close the UI and sign out. Move the original launcher away. Verify the protected runtime copy, SYSTEM tasks, UTC boundaries, one restart within the approved minute, changed boot identity, post-boot checks and operator-only logon display. Test early restart consent and cancellation while waiting.

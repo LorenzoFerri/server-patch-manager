@@ -36,9 +36,15 @@ I due desktop hanno completato i cicli di VLC, Notepad++, PuTTY, WinSCP, WinRAR 
 
 I workflow con più profili restano rossi anche se è fallito un solo caso. Verificare la riga della singola applicazione nei log.
 
+### Prove dell’archivio
+
+Su [Server 2022](https://github.com/LorenzoFerri/server-patch-manager/actions/runs/51312305690/job/158514364609) e [Server 2025](https://github.com/LorenzoFerri/server-patch-manager/actions/runs/51312305690/job/158514364717) WinMerge x64 è stato installato alla versione 2.16.60 dall’interfaccia. **Archivio → Scarica selezionati** ha trovato la versione 2.16.60.2 su WinGet. Dopo esportazione e importazione in una cartella protetta vuota, il test ha eliminato lo ZIP e rifiutato le richieste HTTP del gestore delle applicazioni. **Cerca in archivio** e il piano hanno completato l’aggiornamento con zero richieste HTTP per i pacchetti. Su Server 2025 sono stati segnalati cambiamenti di stato dei servizi DeviceInstall, sppsvc e WPDBusEnum. La versione finale è stata verificata su entrambi i server. Queste prove riguardano profili già inclusi nella tabella.
+
 ### Server 2008 SP2 a 32 bit
 
-Nella [VM con Windows Server 2008 Enterprise](windows-lab.md#server-2008-x86-guest) il programma si apre in italiano. Nella prova di **Installa applicazione → 7-Zip x86 → Aggiungi al piano** la ricerca sul catalogo WinGet si è fermata durante la connessione TLS a `api.github.com`. Il test non ha scaricato alcun installer. Su questo sistema restano da verificare sia l’installazione sia l’aggiornamento.
+Nella [VM con Windows Server 2008 Enterprise](windows-lab.md#server-2008-x86-guest) il programma si apre in italiano. Le ricerche dirette di 7-Zip e WinMerge si sono fermate durante la connessione TLS a `api.github.com`, prima del download.
+
+Nella prova separata dell’archivio il motore dell’app ha cercato e scaricato su un sistema connesso due versioni reali di 7-Zip x86 tramite WinGet. Nella stessa VM senza scheda di rete, **Installa da archivio…** ha installato la 26.05 e **Cerca in archivio** ha proposto la 26.06. Entrambi gli interventi sono stati confermati dal piano e conclusi con codice 0. Anche `7z.exe` ha confermato 26.06 x86. La ricerca online da Server 2008 resta da risolvere.
 
 ## Come leggere i risultati
 
