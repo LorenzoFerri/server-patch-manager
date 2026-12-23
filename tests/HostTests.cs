@@ -1,11 +1,15 @@
 using System;
+using System.ComponentModel;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using ServerPatch.Core;
 using ServerPatch.Windows;
+using Field = ServerPatch.Windows.HostSessions.Field;
+using Session = ServerPatch.Windows.HostSessions.SessionInfo;
 
 namespace ServerPatch.Tests;
 
@@ -13,13 +17,113 @@ internal static class HostTests
 {
     public static void Run()
     {
+        ServerInstallations();
         SessionTypes();
+        SessionQueries();
+        OpenNetworkFiles();
         VirtualMachines();
         ControllerChecks();
         Coordination();
         UpdateConfiguration();
         ProbeFailures();
         ReadinessEvents();
+    }
+
+    private static void ServerInstallations()
+    {
+        Check.True(WindowsHost.NativeProcess(false, false), "Native x86 on 32-bit Server 2008");
+        Check.True(WindowsHost.NativeProcess(true, true), "Native x64");
+        Check.True(!WindowsHost.NativeProcess(true, false), "Reject a redirected 32-bit process on 64-bit Windows");
+        foreach (var build in new[] { 6002, 6003, 7601 })
+        {
+            Check.Equal(@"root\virtualization", WindowsHost.VirtualizationNamespace(build), "Hyper-V WMI v1");
+            foreach (var sku in new uint[] { 7, 8, 10, 17, 36, 37, 38 })
+            {
+                var host = new HostSnapshot { Server = true, Build = build };
+                WindowsHost.CheckLegacyInstallation(host, sku);
+                Check.Equal(0, host.Issues.Count, $"Full server build {build} SKU {sku}");
+            }
+            foreach (var sku in new uint[] { 0, 12, 13, 14, 29, 39, 40, 41, 42, 999 })
+            {
+                var host = new HostSnapshot { Server = true, Build = build };
+                WindowsHost.CheckLegacyInstallation(host, sku);
+                Check.True(host.Issues.Any(), $"Core, standalone Hyper-V or unknown SKU {sku} on build {build}");
+            }
+        }
+        foreach (var build in new[] { 9200, 9600, 14393, 17763, 20348, 26100 })
+        {
+            Check.Equal(@"root\virtualization\v2", WindowsHost.VirtualizationNamespace(build), "Hyper-V WMI v2");
+            var host = new HostSnapshot { Server = true, Build = build };
+            WindowsHost.CheckInstallation(host, "Server");
+            Check.Equal(0, host.Issues.Count, "Full installation on build " + build);
+            WindowsHost.CheckInstallation(host, "Server Core");
+            Check.True(host.Issues.Any(), "Server Core on build " + build);
+        }
+    }
+
+    private static void SessionQueries()
+    {
+        Check.Equal(IntPtr.Size * 3, Marshal.SizeOf<Session>(), "WTS_SESSION_INFOW pointer alignment");
+        var data = Marshal.StringToHGlobalUni("漢");
+        try
+        {
+            Check.Equal(1, HostSessions.Decode(Field.UserName, data, 4), "Non-ASCII WTS username");
+            Check.Throws<InvalidDataException>(() => HostSessions.Decode(Field.UserName, data, 2),
+                "An unterminated user name is not an empty session");
+            Check.Throws<InvalidDataException>(() => HostSessions.Decode(Field.ClientProtocolType, data, 1),
+                "Protocol requires a USHORT");
+            Marshal.WriteInt32(data, 0);
+            Check.Equal(0, HostSessions.Decode(Field.UserName, data, 2), "Empty user name");
+            Marshal.WriteInt16(data, 2);
+            Check.Equal(2, HostSessions.Decode(Field.ClientProtocolType, data, 2), "RDP protocol");
+            Marshal.WriteInt32(data, 4);
+            Check.Equal(4, HostSessions.Decode(Field.ConnectState, data, 4), "Disconnected WTS state");
+        }
+        finally { Marshal.FreeHGlobal(data); }
+
+        var rows = new[]
+        {
+            new Session { SessionId = 0, State = 4 }, // Services
+            new Session { SessionId = 65536, State = 6 }, // Listener
+            new Session { SessionId = 1, State = 1 }, // No signed-in user
+            new Session { SessionId = 2, State = 0 }, // Active
+            new Session { SessionId = 3, State = 4 }, // Disconnected console
+            new Session { SessionId = 4, State = 4 }, // Disconnected RDP
+            new Session { SessionId = 5, State = 4 }  // Reconnected since enumeration
+        };
+        int Query(int id, Field field) => field switch
+        {
+            Field.UserName when id == 1 => 0,
+            Field.UserName when id is >= 2 and <= 5 => 1,
+            Field.ClientProtocolType when id == 3 => 0,
+            Field.ClientProtocolType when id is 4 or 5 => 2,
+            Field.ConnectState when id == 4 => 4,
+            Field.ConnectState when id == 5 => 0,
+            _ => throw new Exception("Unexpected WTS query")
+        };
+        var host = new HostSnapshot();
+        HostSessions.Read(host, rows, Query);
+        Check.True(host.ActiveSessions == 3 && host.DisconnectedRdp == 1,
+            "Only confirmed disconnected RDP sessions qualify for the exception");
+        Check.Throws<Win32Exception>(() => HostSessions.Read(host, rows, (id, field) =>
+            id == 5 ? throw new Win32Exception(5) : Query(id, field)), "WTS query denied during enumeration");
+        Check.True(host.ActiveSessions == -1 && host.DisconnectedRdp == -1, "No partial WTS counts");
+        Check.Throws<InvalidDataException>(() => HostSessions.Read(host, rows, (_, _) => 0),
+            "Cannot positively identify an active session");
+    }
+
+    private static void OpenNetworkFiles()
+    {
+        Check.Equal(0, HostFiles.CompleteCount(0, IntPtr.Zero, 0, 0), "Empty NetFileEnum result");
+        Check.Equal(12, HostFiles.CompleteCount(0, new IntPtr(1), 12, 12), "All open file handles counted");
+        Check.Throws<InvalidDataException>(() => HostFiles.CompleteCount(0, IntPtr.Zero, 0, 1),
+            "Conflicting totals cannot authorize restart");
+        foreach (int error in new[] { 5, 234, 2114 })
+        {
+            var host = new HostSnapshot { OpenFiles = -1 };
+            WindowsHost.Probe(host.Notes, "SMB", () => host.OpenFiles = HostFiles.CompleteCount(error, IntPtr.Zero, 0, 0));
+            Check.True(host.OpenFiles == -1 && host.Notes.Count == 1, "NetFileEnum failure " + error);
+        }
     }
 
     private static void SessionTypes()
@@ -138,11 +242,11 @@ internal static class HostTests
             if (reads == 2) return Array.Empty<string>();
             changed.Set();
             return new[] { "Netlogon" };
-        }, changed, TimeSpan.FromMinutes(1));
+        }, (_, remaining) => changed.WaitOne(remaining), TimeSpan.FromMinutes(1));
         Check.Equal(2, reads, "A service transition during inspection is not lost");
         Check.True(!changed.WaitOne(0), "The wait consumed the service change event");
         var error = Check.Throws<TimeoutException>(() =>
-            HostReadiness.WaitUntilRunning(() => new[] { "vmms" }, changed, TimeSpan.Zero),
+            HostReadiness.WaitUntilRunning(() => new[] { "vmms" }, (_, remaining) => changed.WaitOne(remaining), TimeSpan.Zero),
             "Missing service at the deadline requires review");
         Check.True(error.Message.Contains("vmms"), "Timeout identifies the missing service");
     }

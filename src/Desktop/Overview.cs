@@ -84,6 +84,8 @@ internal sealed class Overview
             new("Cluster", host.Cluster), new("Hyper-V", host.HyperV),
             new("System volume", $"{host.FreeBytes / 1073741824d:N1} GiB free   /   {settings.ReserveGb} GiB requested reserve"),
             new("Boot identity", host.BootId), new("Time zone", host.Zone), new("Update source", host.Source),
+            new("Application upgrades", string.IsNullOrEmpty(host.ApplicationIssue)
+                ? "Check archive to verify Chocolatey and installed versions." : host.ApplicationIssue),
             new("Restart pending", host.PendingRestart), new("Forced restart policy", host.ForcedRestart),
             new("Installer busy", host.Busy), new("Active sessions", host.ActiveSessions),
             new("Disconnected RDP", host.DisconnectedRdp), new("Open SMB files", host.OpenFiles),

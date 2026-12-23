@@ -50,8 +50,13 @@ public static class Safety
     {
         var original = job.Baseline;
         Require(current.Issues.Count == 0, "Incomplete inspection. " + string.Join(" ", current.Issues));
-        Require(current.Admin && current.Server && current.Build is 14393 or 17763 or 20348 or 26100 &&
+        Require(current.Admin && current.Server && ServerCapabilities.MaintenanceBuild(current.Build) &&
             current.Role is >= 2 and <= 5 && !current.Cluster, "Maintenance requires an approved non-clustered Windows Server.");
+        if (job.Apps.Count > 0 && !restart)
+        {
+            Require(ServerCapabilities.CanRunChocolatey(current.Build), ServerCapabilities.FrameworkLimit);
+            Require(string.IsNullOrEmpty(current.ApplicationIssue), current.ApplicationIssue);
+        }
         Require(Id.Equals(job.Host, current.Host) && current.Build == original.Build &&
             current.Role == original.Role && current.HyperV == original.HyperV && current.BootId == original.BootId &&
             current.Source == original.Source && current.Zone == original.Zone, "Server, role, boot, update source or time zone changed.");
@@ -98,8 +103,11 @@ public static class Safety
     {
         Require(job.AllowHyperV, "Confirm Hyper-V maintenance.");
         if (job.RestartUtc > 0)
+        {
+            Require(host.Build is not (6002 or 6003), "Server 2008 SP2 cannot verify guest operations for a Hyper-V restart.");
             Require(job.AllowHyperVRestart && !job.AllowRunningGuests && job.Baseline.Guests.All(Idle),
-                "Hyper-V restart requires a separate approval with all VMs off and idle.");
+                "A Hyper-V restart needs separate approval and all VMs off and idle.");
+        }
         foreach (var current in host.Guests.Where(g => !Idle(g)))
             Require(job.RestartUtc == 0 && job.AllowRunningGuests && job.Baseline.Guests.Any(g =>
                 Id.Equals(g.Id, current.Id) && g.State == current.State && g.Health == current.Health &&

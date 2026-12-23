@@ -143,6 +143,8 @@ public sealed class Reports : IReports
         Section("Windows selection", job.Updates.Select(item =>
             $"{item.Kb} {item.Title} · {item.Id} rev {item.Revision}"));
         if (job.Backup != null) Section("Backup check", new[] { Time(job.Backup.CheckedUtc) + " · " + job.Backup.Summary });
+        if (!string.IsNullOrEmpty(baseline.ApplicationIssue))
+            Section("Application upgrades", new[] { baseline.ApplicationIssue });
         Section("Machine checks", baseline.Issues.Concat(baseline.Notes));
         Section("Event log", job.Log);
         if (html) writer.WriteLine("</body></html>");

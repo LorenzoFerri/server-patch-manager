@@ -68,6 +68,9 @@ public sealed class WindowsUpdates : IUpdates
     // product families remain visible for review and cannot be installed here.
     private static readonly HashSet<string> SystemProducts = new(StringComparer.OrdinalIgnoreCase)
     {
+        // WUA marks the monthly security rollups as Security Updates. The generic
+        // Update Rollups classification includes non-security releases and stays excluded.
+        "Windows Server 2008", "Windows Server 2008 R2", "Windows Server 2012", "Windows Server 2012 R2",
         "Windows Server 2016", "Windows Server 2019",
         "Microsoft Server operating system-21H2", "Microsoft Server Operating System-24H2",
         "Microsoft Defender Antivirus", "Windows Defender"
@@ -75,6 +78,8 @@ public sealed class WindowsUpdates : IUpdates
 
     private static readonly HashSet<string> SqlProducts = new(StringComparer.OrdinalIgnoreCase)
     {
+        // The 2008 catalog products do not have the Microsoft prefix.
+        "SQL Server 2008", "SQL Server 2008 R2", "Microsoft SQL Server 2012", "Microsoft SQL Server 2014",
         "Microsoft SQL Server 2016", "Microsoft SQL Server 2017", "Microsoft SQL Server 2019",
         "Microsoft SQL Server 2022", "Microsoft SQL Server 2025"
     };
@@ -125,6 +130,8 @@ public sealed class WindowsUpdates : IUpdates
 
         if (!system && !sql) patch.Reason = "Unrecognized or mixed product metadata.";
         else if (classes.Count == 0 || classes.Contains("Unsupported")) patch.Reason = "Unsupported update classification.";
+        else if (sql && classes.Any(c => c is not ("Security" or "Critical")))
+            patch.Reason = "SQL Server requires a security or critical update.";
         else if ((int)update.DeploymentAction != 1 || (bool)update.BrowseOnly) patch.Reason = "Optional or unassigned deployment.";
         else if (impact is < 0 or > 2 || (bool)behavior.CanRequestUserInput || (bool)update.CanRequireSource)
             patch.Reason = "Installation may require interaction or source media.";

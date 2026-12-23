@@ -57,7 +57,9 @@ internal sealed class SchedulerTask
         };
         var trigger = mode switch { "show" => "LogonTrigger", "boot" => "BootTrigger", _ => "TimeTrigger" };
 
-        Xml = new XElement(Ns + "Task", new XAttribute("version", "1.3"),
+        // MS-TSCH Appendix B, note 65. Server 2008 supports task schema 1.2.
+        // All four operations use that same schema on newer Windows releases.
+        Xml = new XElement(Ns + "Task", new XAttribute("version", "1.2"),
             new XElement(Ns + "RegistrationInfo",
                 new XElement(Ns + "Description", $"Server Patch Manager {mode} for {job.Id}")),
             new XElement(Ns + "Triggers", new XElement(Ns + trigger,

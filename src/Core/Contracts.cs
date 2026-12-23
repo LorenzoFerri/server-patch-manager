@@ -77,6 +77,7 @@ public sealed class HostSnapshot
 {
     public string Host { get; set; } = "";
     public string OS { get; set; } = "";
+    public string ApplicationIssue { get; set; } = "";
     public string BootId { get; set; } = "";
     public string Source { get; set; } = "";
     public string Zone { get; set; } = "";

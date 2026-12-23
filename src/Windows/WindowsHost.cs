@@ -34,9 +34,11 @@ public sealed class WindowsHost : IHost
         using var user = WindowsIdentity.GetCurrent();
         host.OperatorSid = user.User.Value;
         host.Admin = new WindowsPrincipal(user).IsInRole(WindowsBuiltInRole.Administrator);
-        if (!Environment.Is64BitProcess) host.Issues.Add("The 64-bit host process is required.");
+        if (!NativeProcess(Environment.Is64BitOperatingSystem, Environment.Is64BitProcess))
+            host.Issues.Add("Run the native application for this Windows architecture.");
 
         Probe(host.Issues, "Operating system", () => ReadSystem(host));
+        host.ApplicationIssue = PackageEnvironment.Inspect(host.Build);
         Probe(host.Issues, "System volume", () =>
             host.FreeBytes = new DriveInfo(Path.GetPathRoot(Environment.SystemDirectory)).AvailableFreeSpace);
         Probe(host.Issues, "Services", () => ReadServices(host));
@@ -49,12 +51,7 @@ public sealed class WindowsHost : IHost
         // Failed checks that apply only to a restart keep the explicit unknown sentinel.
         if (host.Role >= 4) Probe(host.Notes, "Domain health", () => HostDomain.Inspect(host));
         if (host.HyperV) Probe(host.Issues, "Hyper-V", () => ReadGuests(host));
-        Probe(host.Notes, "SMB open files", () =>
-        {
-            int count = 0;
-            Query("SELECT FileId FROM MSFT_SmbOpenFile", _ => count++, @"root\Microsoft\Windows\SMB");
-            host.OpenFiles = count;
-        });
+        Probe(host.Notes, "SMB open files", () => host.OpenFiles = HostFiles.OpenCount());
         Probe(host.Notes, "User sessions", () => HostSessions.Read(host));
         return host;
     }
@@ -111,10 +108,14 @@ public sealed class WindowsHost : IHost
         throw new InvalidDataException($"Missing Windows property {field}.");
     }
 
+    internal static bool NativeProcess(bool os64, bool process64) => os64 == process64;
+
+    private static bool UsesLegacyProvider(int build) => build is 6002 or 6003 or 7601;
+
     private static void ReadSystem(HostSnapshot host)
     {
         int systems = 0, computers = 0;
-        uint productType = 0;
+        uint productType = 0, sku = 0;
         Query("SELECT Version, BuildNumber, LastBootUpTime, ProductType, OperatingSystemSKU FROM Win32_OperatingSystem", row =>
         {
             systems++;
@@ -122,7 +123,8 @@ public sealed class WindowsHost : IHost
             host.Server = productType is 2 or 3;
             host.Build = int.Parse(Text(row, "BuildNumber"), CultureInfo.InvariantCulture);
             var platform = host.Server ? "Windows Server" : "Windows";
-            host.OS = FormattableString.Invariant($"{platform} {Text(row, "Version")} (SKU {(uint)row["OperatingSystemSKU"]})");
+            sku = (uint)row["OperatingSystemSKU"];
+            host.OS = FormattableString.Invariant($"{platform} {Text(row, "Version")} (SKU {sku})");
             host.BootId = ManagementDateTimeConverter.ToDateTime(Text(row, "LastBootUpTime"))
                 .ToUniversalTime().ToString("O", CultureInfo.InvariantCulture);
         });
@@ -134,11 +136,23 @@ public sealed class WindowsHost : IHost
         if (systems != 1 || computers != 1 || !RoleMatches(productType, host.Role))
             throw new InvalidDataException("Inconsistent operating system and domain role.");
 
-        if (host.Server)
+        if (!host.Server) return;
+        if (UsesLegacyProvider(host.Build))
+            CheckLegacyInstallation(host, sku);
+        else
         {
             using var version = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion");
             CheckInstallation(host, version?.GetValue("InstallationType") as string);
         }
+    }
+
+    // Win32_OperatingSystem.OperatingSystemSKU uses the GetProductInfo constants.
+    // Only through 2008 R2 do the full and Core installations have distinct SKUs.
+    internal static void CheckLegacyInstallation(HostSnapshot host, uint sku)
+    {
+        // Standard, Datacenter, Enterprise, Web and the full editions without Hyper-V.
+        if (sku is not (0x07 or 0x08 or 0x0A or 0x11 or 0x24 or 0x25 or 0x26))
+            host.Issues.Add("Audit only. A supported full Windows Server 2008 installation could not be confirmed.");
     }
 
     internal static void CheckInstallation(HostSnapshot host, string installation)
@@ -179,6 +193,9 @@ public sealed class WindowsHost : IHost
         }
     }
 
+    internal static string VirtualizationNamespace(int build) =>
+        UsesLegacyProvider(build) ? @"root\virtualization" : @"root\virtualization\v2";
+
     private static void ReadGuests(HostSnapshot host)
     {
         if (!host.RunningServices.Contains("vmms", Names))
@@ -198,8 +215,10 @@ public sealed class WindowsHost : IHost
                 (ushort)row["HealthState"], row["OperationalStatus"] as ushort[]);
             if (!ids.Add(guest.Id)) throw new InvalidDataException("Duplicate virtual machine identity.");
             host.Guests.Add(guest);
-        }, @"root\virtualization\v2");
+        }, VirtualizationNamespace(host.Build));
         if (hosts != 1) throw new InvalidDataException("The Hyper-V host identity could not be verified.");
+        if (host.Build is 6002 or 6003)
+            host.Notes.Add("Hyper-V 2008 cannot report secondary VM operations. Automatic restart is unavailable.");
     }
 
     internal static Guest MapGuest(string id, string name, ushort state, ushort health, ushort[] status)
@@ -230,7 +249,8 @@ public sealed class WindowsHost : IHost
         detail += status[0] switch
         {
             2 => "", 3 => ", degraded storage", 5 => ", low disk space",
-            11 => ", processing a request", _ => ", unknown operational status"
+            10 => ", stopped", 11 => ", processing a request", 15 => ", dormant",
+            _ => ", unknown operational status"
         };
         foreach (var operation in status.Skip(1))
             detail += operation switch

@@ -10,16 +10,18 @@ using ServerPatch.Core;
 
 namespace ServerPatch.Windows;
 
-/// <summary>Wait for SCM events at boot. Never start or modify a service.</summary>
+/// <summary>Watch the local Service Control Manager at boot without modifying any service.</summary>
 public sealed class HostReadiness : IReadiness
 {
     private const int ScManagerConnect = 1;
     private const int ServiceQueryStatus = 4;
-    private const int StatusChange = 2;
     private const int Running = 4;
+    private const uint NotifyRunning = 0x08;
+    private const uint NotifyDeletePending = 0x200;
+    private const uint WaitIoCompletion = 0xC0;
 
     [UnmanagedFunctionPointer(CallingConvention.Winapi)]
-    private delegate void OnStatus(uint notification, IntPtr context);
+    private delegate void OnStatus(IntPtr notification);
 
     private sealed class ServiceHandle : SafeHandleZeroOrMinusOneIsInvalid
     {
@@ -28,9 +30,21 @@ public sealed class HostReadiness : IReadiness
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    private struct ServiceStatus
+    internal struct ServiceStatus
     {
         public uint Type, State, Accepted, ExitCode, ServiceExitCode, Checkpoint, WaitHint;
+    }
+
+    // SERVICE_NOTIFY_2W. SERVICE_STATUS_PROCESS adds two DWORDs after SERVICE_STATUS.
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct Notification
+    {
+        public uint Version;
+        public IntPtr Callback, Context;
+        public int Error;
+        public ServiceStatus Status;
+        public uint ProcessId, ServiceFlags, Triggered;
+        public IntPtr ServiceNames;
     }
 
     [DllImport("advapi32.dll", ExactSpelling = true, SetLastError = true)]
@@ -45,66 +59,127 @@ public sealed class HostReadiness : IReadiness
     [DllImport("advapi32.dll", ExactSpelling = true)]
     private static extern bool CloseServiceHandle(IntPtr handle);
 
-    [DllImport("sechost.dll", ExactSpelling = true)]
-    private static extern int SubscribeServiceChangeNotifications(
-        ServiceHandle service, int type, OnStatus callback, IntPtr context, out IntPtr subscription);
+    [DllImport("advapi32.dll", ExactSpelling = true)]
+    private static extern int NotifyServiceStatusChangeW(ServiceHandle service, uint mask, IntPtr notification);
 
-    [DllImport("sechost.dll", ExactSpelling = true)]
-    private static extern void UnsubscribeServiceChangeNotifications(IntPtr subscription);
+    [DllImport("kernel32.dll", ExactSpelling = true)]
+    private static extern uint SleepEx(uint milliseconds, bool alertable);
 
     public void WaitForServices(Job job)
     {
-        var critical = job.Baseline.RunningServices.Where(Safety.Critical)
-            .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-        if (critical.Length == 0) return;
+        string[] names = CriticalServices(job.Baseline.RunningServices);
+        if (names.Length == 0) return;
+        using var services = new ServiceReader();
+        WaitUntilRunning(() => names.Where(name => !services.IsRunning(name)).ToArray(),
+            services.AwaitRunning, TimeSpan.FromMinutes(5));
+    }
 
-        using var manager = OpenSCManagerW(IntPtr.Zero, IntPtr.Zero, ScManagerConnect);
-        if (manager.IsInvalid) throw new Win32Exception(Marshal.GetLastWin32Error());
-
-        using var changed = new AutoResetEvent(false);
-        OnStatus signal = (_, _) => changed.Set();
-        var handles = new Dictionary<string, ServiceHandle>();
-        var subscriptions = new List<IntPtr>();
-        try
+    internal static string[] CriticalServices(IEnumerable<string> baseline)
+    {
+        var selected = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string name in baseline)
         {
-            foreach (var name in critical)
-            {
-                var service = OpenServiceW(manager, name, ServiceQueryStatus);
-                if (service.IsInvalid)
-                    throw new Win32Exception(Marshal.GetLastWin32Error(), $"Cannot open service {name}.");
-                handles.Add(name, service);
-                int error = SubscribeServiceChangeNotifications(service, StatusChange, signal, IntPtr.Zero, out var token);
-                if (error != 0) throw new Win32Exception(error, $"Cannot monitor service {name}.");
-                subscriptions.Add(token);
-            }
-
-            // Subscribe before reading the first snapshot, so a transition cannot be lost.
-            WaitUntilRunning(() => handles.Where(pair =>
-            {
-                if (!QueryServiceStatus(pair.Value, out var status))
-                    throw new Win32Exception(Marshal.GetLastWin32Error(), $"Cannot query service {pair.Key}.");
-                return status.State != Running;
-            }).Select(pair => pair.Key).ToArray(), changed, TimeSpan.FromMinutes(5));
+            if (string.IsNullOrWhiteSpace(name) || name.Length > 256 || name.Contains("/") ||
+                name.Contains("\\") || name.Any(char.IsControl))
+                throw new InvalidOperationException("Invalid service name in the boot baseline.");
+            if (Safety.Critical(name)) selected.Add(name);
         }
-        finally
+        return selected.ToArray();
+    }
+
+    internal static void WaitUntilRunning(Func<string[]> pending, Func<string, TimeSpan, bool> awaitRunning, TimeSpan limit)
+    {
+        var elapsed = Stopwatch.StartNew();
+        var missing = pending();
+        while (missing.Length != 0)
         {
-            // Unsubscribe drains native callbacks before the event and delegate are released.
-            foreach (var token in subscriptions) UnsubscribeServiceChangeNotifications(token);
-            GC.KeepAlive(signal);
-            foreach (var handle in handles.Values) handle.Dispose();
+            // All must run. Watch just one missing service, then recheck the entire set
+            // since another service could have started or stopped during the wait.
+            var remaining = limit - elapsed.Elapsed;
+            if (remaining <= TimeSpan.Zero || !awaitRunning(missing[0], remaining))
+            {
+                if (remaining > TimeSpan.Zero) missing = pending();
+                if (missing.Length == 0) return;
+                throw new TimeoutException("Services still unavailable after boot: " + string.Join(", ", missing));
+            }
+            missing = pending();
         }
     }
 
-    internal static void WaitUntilRunning(Func<string[]> pending, WaitHandle changed, TimeSpan limit)
+    internal sealed class ServiceReader : IDisposable
     {
-        var elapsed = Stopwatch.StartNew();
-        while (true)
+        private readonly ServiceHandle manager;
+
+        internal ServiceReader()
         {
-            var missing = pending();
-            if (missing.Length == 0) return;
-            var remaining = limit - elapsed.Elapsed;
-            if (remaining <= TimeSpan.Zero || !changed.WaitOne(remaining))
-                throw new TimeoutException("Services still unavailable after boot: " + string.Join(", ", missing));
+            manager = OpenSCManagerW(IntPtr.Zero, IntPtr.Zero, ScManagerConnect);
+            if (manager.IsInvalid) throw new Win32Exception(Marshal.GetLastWin32Error());
+        }
+
+        public void Dispose() => manager.Dispose();
+
+        private ServiceHandle Open(string name)
+        {
+            var handle = OpenServiceW(manager, name, ServiceQueryStatus);
+            if (handle.IsInvalid)
+                throw new Win32Exception(Marshal.GetLastWin32Error(), $"Cannot open service {name}.");
+            return handle;
+        }
+
+        internal bool IsRunning(string name)
+        {
+            using var service = Open(name);
+            if (!QueryServiceStatus(service, out var status))
+                throw new Win32Exception(Marshal.GetLastWin32Error(), $"Cannot query service {name}.");
+            return status.State == Running;
+        }
+
+        internal bool AwaitRunning(string name, TimeSpan timeout)
+        {
+            var elapsed = Stopwatch.StartNew();
+            bool fired = false;
+            // APCs execute on this thread, possibly inside another SCM call. Never call SCM here.
+            OnStatus signal = _ => fired = true;
+            var data = new Notification[1];
+            data[0].Version = 2;
+            data[0].Callback = Marshal.GetFunctionPointerForDelegate(signal);
+            Thread.BeginThreadAffinity();
+            try
+            {
+                var pin = GCHandle.Alloc(data, GCHandleType.Pinned);
+                try
+                {
+                    // A fresh registration queues an immediate APC if the service already
+                    // reached RUNNING between the previous query and this call.
+                    using var service = Open(name);
+                    int error = NotifyServiceStatusChangeW(service, NotifyRunning | NotifyDeletePending, pin.AddrOfPinnedObject());
+                    if (error != 0) throw new Win32Exception(error, $"Cannot monitor service {name}.");
+
+                    while (!fired)
+                    {
+                        var left = timeout - elapsed.Elapsed;
+                        if (left <= TimeSpan.Zero) return false;
+                        uint result = SleepEx((uint)Math.Ceiling(left.TotalMilliseconds), true);
+                        if (result == 0) return false;
+                        if (result != WaitIoCompletion) throw new InvalidOperationException("Unexpected SCM wait result.");
+                    }
+
+                    if (data[0].Error != 0)
+                        throw new Win32Exception(data[0].Error, $"Notification failed for service {name}.");
+                    if ((data[0].Triggered & NotifyDeletePending) != 0)
+                        throw new InvalidOperationException($"Service {name} is marked for deletion.");
+                    return true;
+                }
+                finally
+                {
+                    // The service handle has closed, cancelling any outstanding request.
+                    // Drain APCs queued before cancellation while the buffer and thunk are live.
+                    SleepEx(0, true);
+                    GC.KeepAlive(signal);
+                    pin.Free();
+                }
+            }
+            finally { Thread.EndThreadAffinity(); }
         }
     }
 }

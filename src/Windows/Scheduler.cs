@@ -64,11 +64,14 @@ public sealed class WindowsScheduler : IScheduler
             Interlocked.Exchange(ref authorizedRestart, job.RestartUtc);
     }
 
+    // A positive shutdown timeout would implicitly force applications closed.
+    internal static ProcessStartInfo RestartCommand() =>
+        new(Path.Combine(Environment.SystemDirectory, "shutdown.exe"), "/r /t 0 /d p:2:17")
+        { UseShellExecute = false, CreateNoWindow = true };
+
     public void Restart()
     {
-        // A positive shutdown timeout would implicitly force applications closed.
-        var command = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "shutdown.exe"),
-            "/r /t 0 /d p:2:17") { UseShellExecute = false, CreateNoWindow = true };
+        var command = RestartCommand();
         var start = Interlocked.Exchange(ref authorizedRestart, 0);
         var now = DateTime.UtcNow.Ticks;
         if (start == 0 || now < start || now - start >= TimeSpan.TicksPerMinute)
@@ -83,7 +86,10 @@ public sealed class WindowsScheduler : IScheduler
 // Scope creation and cleanup to one local Task Scheduler connection.
 internal sealed class SchedulerFolder
 {
-    private const int NotFound = unchecked((int)0x80070002);
+    // MS-TSCH Appendix B, note 78. A missing task in the root folder can
+    // report ERROR_PATH_NOT_FOUND on Server 2008 and ERROR_FILE_NOT_FOUND later.
+    private const int FileNotFound = unchecked((int)0x80070002);
+    private const int PathNotFound = unchecked((int)0x80070003);
     private const int CreateOnly = 2;
     private const string TaskAcl = "D:P(A;;FA;;;SY)(A;;FA;;;BA)";
     private static readonly string[] Workers = { "restart", "run", "boot" };
@@ -109,7 +115,7 @@ internal sealed class SchedulerFolder
         foreach (var name in names)
         {
             try { folder.DeleteTask(name, 0); }
-            catch (Exception ex) when (ex.HResult == NotFound) { /* Expired or already removed. */ }
+            catch (Exception ex) when (ex.HResult is FileNotFound or PathNotFound) { /* Expired or already removed. */ }
             catch (Exception ex) { errors.Add(new InvalidOperationException("Cannot remove " + name, ex)); }
         }
         if (errors.Count > 0) throw new AggregateException("Scheduled task cleanup incomplete.", errors);
@@ -157,7 +163,7 @@ internal sealed class SchedulerFolder
                 if (state is 2 or 4) return true; // Queued or running.
                 if (state is not (1 or 3)) throw new InvalidOperationException("Unknown task state for " + name);
             }
-            catch (Exception ex) when (ex.HResult == NotFound) { /* No registered worker. */ }
+            catch (Exception ex) when (ex.HResult is FileNotFound or PathNotFound) { /* No registered worker. */ }
         }
         return false;
     }

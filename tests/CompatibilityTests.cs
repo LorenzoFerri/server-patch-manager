@@ -12,16 +12,21 @@ internal static class CompatibilityTests
     public static async Task Run()
     {
         // ProductType and DomainRole are WMI numbers. Localized captions are display data.
-        Profile("2008 SP2", 6002, 3, 2, false);
-        Profile("2008 R2 SP1", 7601, 2, 4, false);
-        Profile("2012", 9200, 3, 3, false);
-        Profile("2012 R2", 9600, 2, 5, false);
+        Profile("2008 RTM", 6001, 3, 2, false);
+        Profile("2008 SP2", 6002, 3, 2, true);
+        Profile("2008 SP2 rollup", 6003, 3, 3, true);
+        Profile("2008 R2 RTM", 7600, 3, 3, false);
+        Profile("2008 R2 SP1", 7601, 2, 4, true);
+        Profile("2012", 9200, 3, 3, true);
+        Profile("2012 R2", 9600, 2, 5, true);
         Profile("2016", 14393, 3, 2, true);
         Profile("2019", 17763, 2, 4, true);
         Profile("2022", 20348, 3, 3, true);
         Profile("2025", 26100, 2, 5, true);
         Profile("unapproved build", 25398, 3, 3, false);
         Profile("client sharing a server build", 26100, 1, 1, false);
+
+        PackageRequirements();
 
         // Lab's on-disk journal requires a private directory accessible to administrators.
         if (Environment.OSVersion.Platform == PlatformID.Win32NT)
@@ -53,7 +58,9 @@ internal static class CompatibilityTests
             var job = JobJournal.Create(host);
             job.Deferred = job.AllowDomainRestart = true;
             job.RestartUtc = new DateTime(2025, 2, 2, 12, 0, 0, DateTimeKind.Utc).Ticks;
-            WindowsHost.CheckInstallation(host, "Server");
+            if (build is 6002 or 6003 or 7601)
+                WindowsHost.CheckLegacyInstallation(host, 0x07);
+            else WindowsHost.CheckInstallation(host, "Server");
             Check.Equal(0, host.Issues.Count, caption + " full installation");
 
             void Reject(string reason)
@@ -74,6 +81,12 @@ internal static class CompatibilityTests
             job.RestartNeeded = host.PendingRestart = true;
             Safety.CheckHost(job, host, true);
             job.RestartNeeded = host.PendingRestart = false;
+            if (build is 6002 or 6003)
+            {
+                host.HyperV = job.AllowHyperV = job.AllowHyperVRestart = true;
+                Reject("unknown secondary VM operation state on 2008 SP2");
+                host.HyperV = job.AllowHyperV = job.AllowHyperVRestart = false;
+            }
             host.Cluster = true;
             Reject("cluster");
             host.Cluster = false;
@@ -95,6 +108,22 @@ internal static class CompatibilityTests
             host.OpenFiles = 0;
             host.ActiveSessions = host.DisconnectedRdp = -1;
             Check.Throws<InvalidOperationException>(() => Safety.CheckHost(job, host, true), caption + " missing WTS");
+        }
+    }
+
+    private static void PackageRequirements()
+    {
+        foreach (int build in new[] { 6002, 6003 })
+            Check.Equal(ServerCapabilities.FrameworkLimit, ServerCapabilities.PackageIssue(build, 528040, 5, true),
+                "Classic 2008 cannot support the Chocolatey 2 runtime");
+        foreach (int build in new[] { 7601, 9200, 9600, 14393, 17763, 20348, 26100 })
+        {
+            Check.True(ServerCapabilities.PackageIssue(build, 461814, 5, true).Length > 0, "No .NET 4.8");
+            Check.True(ServerCapabilities.PackageIssue(build, 528040, 1, true).Length > 0, "Old PowerShell");
+            Check.True(ServerCapabilities.PackageIssue(build, 528040, 5, false).Length > 0, "No Chocolatey");
+            foreach (int ps in new[] { 2, 3, 4, 5 })
+                Check.Equal("", ServerCapabilities.PackageIssue(build, 528040, ps, true),
+                    "Supported prerequisites still require a successful CLI check");
         }
     }
 

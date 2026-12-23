@@ -1,7 +1,7 @@
 # Run on the Windows build machine. No customer downloads or package installation.
 [CmdletBinding()]
 param(
-    [string]$Compiler = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+    [string]$Compiler = "${env:ProgramFiles(x86)}\NSIS\makensis.exe",
     [string]$CustomerFolder,
     [string]$ArchiveDigest
 )
@@ -27,6 +27,9 @@ function Get-VerifiedDependency([string]$Name, [string]$Uri, [string]$Digest) {
 Get-VerifiedDependency 'chocolatey-2.8.0.0.msi' `
     'https://github.com/chocolatey/choco/releases/download/2.8.0/chocolatey-2.8.0.0.msi' `
     '83B15FE36450086FAC6A33858C3319BE858962D1B2A9701150C3B72BE1A4B0BE'
+Get-VerifiedDependency 'ndp462.exe' `
+    'https://download.microsoft.com/download/8/b/7/8b79adc2-162c-4cf4-a200-3aeaadc455bf/NDP462-KB3151800-x86-x64-AllOS-ENU.exe' `
+    '8550E370DB2400AEDB4397E9958F12041DEF3BB63C03CC7625CE07E09F42303E'
 Get-VerifiedDependency 'ndp48.exe' `
     'https://download.microsoft.com/download/f/3/a/f3a6af84-da23-40a5-8d1c-49cc10c8e76f/NDP48-x86-x64-AllOS-ENU.exe' `
     '0A3A390C47E639D0F7FC65B21195FEE6B7F65B066F80F70C60FAB191D14B7E40'
@@ -55,13 +58,13 @@ if ($CustomerFolder -or $ArchiveDigest) {
             Copy-Item -LiteralPath $profile -Destination $folder
             $arguments += '/DIncludeProfile'
         }
-        & $Compiler @arguments (Join-Path $PSScriptRoot 'ServerPatch.iss')
+        & $Compiler @arguments (Join-Path $PSScriptRoot 'ServerPatch.nsi')
         if ($LASTEXITCODE -ne 0) { throw 'Installer compilation failed.' }
     }
     finally { Remove-Item -LiteralPath $folder -Recurse -Force }
 }
 else {
-    & $Compiler @arguments (Join-Path $PSScriptRoot 'ServerPatch.iss')
+    & $Compiler @arguments (Join-Path $PSScriptRoot 'ServerPatch.nsi')
     if ($LASTEXITCODE -ne 0) { throw 'Installer compilation failed.' }
 }
 Get-FileHash -LiteralPath (Join-Path $artifacts 'ServerPatchManager-Setup.exe') -Algorithm SHA256

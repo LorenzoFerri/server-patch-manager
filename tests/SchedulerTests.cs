@@ -1,6 +1,9 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
+using System.Security.Principal;
 using System.Xml.Linq;
 using ServerPatch.Core;
 using ServerPatch.Windows;
@@ -24,6 +27,13 @@ internal static class SchedulerTests
         {
             var task = new SchedulerTask(job, action, exe);
             var xml = XElement.Parse(task.Xml);
+            Check.Equal("1.2", (string)xml.Attribute("version"), "One XML schema from Server 2008 through 2025");
+            var principal = xml.Element(Ns + "Principals").Elements().Single();
+            Check.Equal(task.User, (string)principal.Element(Ns + "UserId"), "XML principal agrees with COM user");
+            Check.Equal(action == "show" ? "InteractiveToken" : null, (string)principal.Element(Ns + "LogonType"),
+                "Service account logon is specified via COM, interactive logon via XML and COM");
+            Check.Equal((string)principal.Attribute("id"), (string)xml.Element(Ns + "Actions").Attribute("Context"),
+                "Action runs under its declared principal");
             var trigger = xml.Element(Ns + "Triggers").Elements().Single();
             var settings = xml.Element(Ns + "Settings");
             var command = xml.Element(Ns + "Actions").Elements().Single();
@@ -55,7 +65,90 @@ internal static class SchedulerTests
         Check.Throws<InvalidDataException>(() => SchedulerRuntime.Validate("", "../engine"), "Non-canonical runtime hash");
         job.Deferred = false;
         Check.Throws<InvalidOperationException>(() => new SchedulerTask(job, "run", exe), "No task for immediate work");
+        var restartCommand = WindowsScheduler.RestartCommand();
+        Check.Equal(Path.Combine(Environment.SystemDirectory, "shutdown.exe"), restartCommand.FileName, "System shutdown utility");
+        Check.Equal("/r /t 0 /d p:2:17", restartCommand.Arguments, "Planned local restart with no explicit or implied force");
+        Check.True(!restartCommand.UseShellExecute, "No interactive shell for SYSTEM");
+        VerifyRegistrations(exe);
         VerifyRuntimeContents();
+        if (Environment.OSVersion.Platform == PlatformID.Win32NT && Environment.GetCommandLineArgs().Contains("--windows"))
+            ValidateWindowsXml();
+    }
+
+    private static void ValidateWindowsXml()
+    {
+        // TASK_VALIDATE_ONLY checks the XML without registering a task.
+        // Never combine it with creation, update or execution flags.
+        const int ValidateOnly = 0x1;
+        using var identity = WindowsIdentity.GetCurrent();
+        var start = DateTime.UtcNow.Date.AddDays(2);
+        var job = new Job
+        {
+            Deferred = true, Id = Guid.NewGuid().ToString("N"), OperatorSid = identity.User.Value,
+            StartUtc = start.Ticks, EndUtc = start.AddHours(3).Ticks, RestartUtc = start.AddHours(1).Ticks
+        };
+        var testPath = Path.Combine(Path.GetTempPath(), "Schema & validation " + job.Id, "NeverRun.exe");
+        dynamic service = Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service", true));
+        service.Connect();
+        dynamic folder = service.GetFolder(@"\");
+        foreach (var action in new[] { "run", "restart", "boot", "show" })
+        {
+            var task = new SchedulerTask(job, action, testPath);
+            Console.WriteLine($"Validating {action} XML with Windows Task Scheduler");
+            folder.RegisterTask(task.Name, task.Xml, ValidateOnly, task.User, null, task.LogonType, null);
+            Check.True(IsAbsent(task.Name), "Validation must leave no registered " + action + " task");
+        }
+
+        bool IsAbsent(string name)
+        {
+            const int FileNotFound = unchecked((int)0x80070002);
+            const int PathNotFound = unchecked((int)0x80070003);
+            try { return (object)folder.GetTask(name) == null; }
+            catch (Exception ex) when (ex.HResult is FileNotFound or PathNotFound)
+            {
+                return true;
+            }
+        }
+    }
+
+    private static void VerifyRegistrations(string exe)
+    {
+        var start = DateTime.UtcNow.Date.AddDays(2);
+        var job = new Job
+        {
+            Deferred = true, Id = Guid.NewGuid().ToString("N"), OperatorSid = "S-1-5-21-1-2-3-1001",
+            StartUtc = start.Ticks, EndUtc = start.AddHours(3).Ticks, RestartUtc = start.AddHours(1).Ticks
+        };
+
+        var service = new SchedulerFolderDouble();
+        var folder = new SchedulerFolder(service);
+        string Name(string mode) => SchedulerTask.NameFor(job.Id, mode);
+        folder.Register(job, exe);
+        Check.True(service.Names.SetEquals(new[] { Name("run"), Name("show"), Name("boot") }),
+            "Register boot checks before any restart can be requested");
+        Check.True(!folder.IsRunning(job), "A missing restart task and idle workers allow review");
+        folder.Create(new SchedulerTask(job, "restart", exe));
+        service.State = 4;
+        Check.True(folder.IsRunning(job), "A running task blocks review");
+        service.State = 2;
+        Check.True(folder.IsRunning(job), "A queued task blocks review");
+        folder.Remove(job, true);
+        Check.True(service.Names.SetEquals(new[] { Name("show") }), "Preserve the logon task until acknowledged");
+        folder.Remove(job, false);
+        Check.Equal(0, service.Names.Count, "Server 2008 missing task paths are safe to remove again");
+
+        service.Missing = unchecked((int)0x80070002);
+        job.RestartUtc = 0;
+        folder.Register(job, exe);
+        Check.True(service.Names.SetEquals(new[] { Name("run"), Name("show") }), "No reboot task on a no-restart plan");
+        folder.Remove(job, false);
+        Check.True(!folder.IsRunning(job), "Missing task files are handled on newer systems");
+        service.Names.Add(Name("run"));
+        Check.Throws<ArgumentException>(() => folder.Register(job, exe), "Refuse duplicate task creation");
+        Check.True(service.Names.SetEquals(new[] { Name("run") }), "Roll back only tasks created by this registration");
+        service.Missing = unchecked((int)0x80070005);
+        Check.Throws<COMException>(() => folder.IsRunning(job), "An inaccessible task is not known to be idle");
+        Check.Throws<AggregateException>(() => folder.Remove(job, false), "Cleanup reports access failures");
     }
 
     private static void VerifyRuntimeContents()
@@ -79,4 +172,28 @@ internal static class SchedulerTests
         }
         finally { Directory.Delete(directory, true); }
     }
+}
+
+// Exposes the late-bound Task Scheduler members used by SchedulerFolder.
+// This double never uses COM, registers tasks or launches processes.
+public sealed class SchedulerFolderDouble
+{
+    public HashSet<string> Names { get; } = new();
+    public int State { get; set; } = 3;
+    public int Missing { get; set; } = unchecked((int)0x80070003);
+
+    public void RegisterTask(string name, string xml, int flags, string user, object password, int logon, string acl)
+    {
+        Check.True(flags == 2 && password == null, "Create-only registration with no password");
+        Check.True(logon == (user == "S-1-5-18" ? 5 : 3), "Service or interactive token matching the task account");
+        if (!Names.Add(name)) throw new ArgumentException("Task already exists.");
+    }
+
+    public void DeleteTask(string name, int flags)
+    {
+        if (!Names.Remove(name)) throw new COMException("Task unavailable.", Missing);
+    }
+
+    public SchedulerFolderDouble GetTask(string name) =>
+        Names.Contains(name) ? this : throw new COMException("Task unavailable.", Missing);
 }

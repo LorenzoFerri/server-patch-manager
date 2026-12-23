@@ -14,7 +14,10 @@ internal static class Program
     {
         try
         {
-            if (Environment.OSVersion.Platform != PlatformID.Win32NT || !Environment.Is64BitProcess) return 2;
+            if (Environment.OSVersion.Platform != PlatformID.Win32NT ||
+                Environment.Is64BitOperatingSystem != Environment.Is64BitProcess) return 2;
+            if (args.Length == 1 && args[0] == "setup-check")
+                return Deployment.CheckPackages();
             bool provision = args.Length == 3 && args[0] == "provision";
             if (!provision && args.Length > 0 && !(args.Length == 1 && args[0] == "audit") &&
                 !(args.Length == 2 && args[0] is "run" or "boot" or "restart" or "show")) return 2;

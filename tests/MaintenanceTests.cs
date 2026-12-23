@@ -27,6 +27,11 @@ internal static class MaintenanceTests
 
         await ImmediateWindows();
         await ImmediateApp();
+        foreach (int build in new[] { 6002, 6003, 7601, 9200, 9600 })
+        {
+            await LegacyWindows(build);
+            await LegacyApplications(build);
+        }
         await InspectOnly();
         await ChangedFeed();
         await MixedRestart();
@@ -44,9 +49,92 @@ internal static class MaintenanceTests
         await FailedVerification();
     }
 
-    private static async Task ImmediateWindows()
+    private const string MissingChocolatey = "Chocolatey CLI is unavailable.";
+
+    private static async Task LegacyWindows(int build)
     {
-        using var lab = new Lab();
+        await ImmediateWindows(build, MissingChocolatey);
+        using (var lab = new Lab { Build = build, ApplicationIssue = MissingChocolatey })
+        {
+            var waiting = await lab.RunToRestart();
+            var requested = await lab.RequestRestart(waiting);
+            var verified = await lab.Boot(requested);
+            Check.Equal(build, verified.Baseline.Build, $"Preserve build {build} across workers");
+            Check.True(verified.Phase == Phase.Completed && verified.Checked,
+                $"Scheduled Windows maintenance on {build} verifies after boot");
+            Check.True(lab.Installs == 1 && lab.Restarts == 1 && lab.ReadinessChecks == 1 && lab.Verifications == 1,
+                $"Build {build} installs and restarts once, then verifies service readiness and update revision");
+            Check.Equal(0, lab.PackageCalls, $"Build {build} requires no Chocolatey access for Windows maintenance");
+        }
+
+        using (var lab = new Lab { Build = build })
+        {
+            var manager = lab.Manager();
+            var preview = await manager.PreviewAsync(lab.Draft(scheduled: true));
+            preview.BackupConfirmed = false;
+            Check.Throws<InvalidOperationException>(() => manager.Submit(preview),
+                $"Build {build} rejects changed approval");
+            Check.True(lab.Registered == null && !lab.Store.History().Any(),
+                $"Changed consent creates no task or job on {build}");
+
+            var scheduled = await lab.Schedule();
+            lab.Controller = true;
+            lab.UtcNow = scheduled.StartUtc;
+            var blocked = await lab.Manager().WorkerAsync("run", scheduled.Id);
+            Check.True(blocked.Phase == Phase.Failed && lab.UpdateAttempts == 0,
+                $"A role change after scheduling blocks installation on {build}");
+        }
+
+        using (var lab = new Lab { Build = build })
+        {
+            var waiting = await lab.RunToRestart();
+            lab.Sessions = 1;
+            lab.UtcNow = waiting.RestartUtc;
+            var blocked = await lab.Manager().WorkerAsync("restart", waiting.Id);
+            Check.True(blocked.Phase == Phase.ReviewRequired && lab.Restarts == 0,
+                $"A new interactive session blocks restart on {build}");
+        }
+    }
+
+    private static async Task LegacyApplications(int build)
+    {
+        using var lab = new Lab { Build = build };
+        var manager = lab.Manager();
+        var draft = await lab.AppDraft(scheduled: true);
+        lab.ApplicationIssue = MissingChocolatey;
+        Check.Throws<InvalidOperationException>(() => manager.PreviewAsync(draft).GetAwaiter().GetResult(),
+            $"Build {build} rejects application plans without Chocolatey");
+        Check.Equal(0, lab.AppValidations, $"Check capability before package validation on {build}");
+        lab.ApplicationIssue = "";
+        if (build is 6002 or 6003)
+        {
+            Check.Throws<InvalidOperationException>(() => manager.PreviewAsync(draft).GetAwaiter().GetResult(),
+                $"Build {build} cannot run application maintenance even with a package provider");
+            Check.True(lab.AppValidations == 0 && lab.AppInstalls == 0 && lab.Registered == null,
+                $"No package actions or tasks on unsupported build {build}");
+            return;
+        }
+
+        await ImmediateApp(build);
+        draft.Updates.Add(lab.Patch);
+        var preview = await manager.PreviewAsync(draft);
+        lab.ApplicationIssue = MissingChocolatey;
+        Check.Throws<InvalidOperationException>(() => manager.Submit(preview),
+            $"Loss of Chocolatey after preview blocks a mixed plan on {build}");
+        Check.True(lab.Registered == null, $"Failed application preflight creates no task on {build}");
+
+        lab.ApplicationIssue = "";
+        var scheduled = manager.Submit(await manager.PreviewAsync(draft));
+        lab.ApplicationIssue = MissingChocolatey;
+        lab.UtcNow = scheduled.StartUtc;
+        var failed = await lab.Manager().WorkerAsync("run", scheduled.Id);
+        Check.True(failed.Phase == Phase.Failed && lab.AppInstalls == 0 && lab.UpdateAttempts == 0,
+            $"Loss of Chocolatey after scheduling blocks both parts of the mixed plan on {build}");
+    }
+
+    private static async Task ImmediateWindows(int build = 20348, string applicationIssue = "")
+    {
+        using var lab = new Lab { Build = build, ApplicationIssue = applicationIssue };
         var manager = lab.Manager();
         var preview = await manager.PreviewAsync(lab.Draft());
         Check.Equal(0, lab.Installs, "Preview never starts Windows Update");
@@ -72,9 +160,9 @@ internal static class MaintenanceTests
         Check.Equal(0, lab.Installs, "A modified preview has no installation side effects");
     }
 
-    private static async Task ImmediateApp()
+    private static async Task ImmediateApp(int build = 20348)
     {
-        using var lab = new Lab();
+        using var lab = new Lab { Build = build };
         var manager = lab.Manager();
         var draft = await lab.AppDraft();
         var change = draft.Apps.Single();
@@ -312,6 +400,8 @@ internal static class MaintenanceTests
         public bool Controller, ReportUnavailable, Timeout, MissingRevision, Removed, ServicesUnavailable, SignInOnLock;
         public int Sessions, Installs, Restarts, ReadinessChecks, Verifications, PackageCalls, DownloadMinutes;
         public int UpdateAttempts, UpdateValidations, AppInstalls, AppValidations, PostInstallReads;
+        public int Build = 20348;
+        public string ApplicationIssue = "";
         public bool AppRestart;
         public FeedSnapshot Archive;
         private const string Package = "spm.git.x64.exe";
@@ -381,7 +471,8 @@ internal static class MaintenanceTests
 
         private HostSnapshot Snapshot() => new()
         {
-            Host = "node", Server = true, Admin = true, OS = "Windows Server 2022", Build = 20348,
+            Host = "node", Server = true, Admin = true, OS = "Windows Server", Build = this.Build,
+            ApplicationIssue = this.ApplicationIssue,
             Role = Controller ? 4 : 3, FreeBytes = 48L << 30, Zone = "UTC",
             Source = "9482f4b4-e343-43b6-b170-9a65bc822c77",
             OperatorSid = "S-1-5-21-100-200-300-1001",

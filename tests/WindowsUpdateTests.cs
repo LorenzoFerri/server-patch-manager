@@ -102,8 +102,75 @@ internal static class WindowsUpdateTests
         Check.Equal("Uninstall", entry.Operation, "Uninstall is distinguished from installation");
         Check.Equal("0x80070005", entry.Code, "Negative HRESULT retains its bits");
         Check.Equal("Failed", entry.Result, "Failed history entry is not counted as a success");
+        LegacyProducts();
         LateCompletion();
         ConcurrentProgress();
+    }
+
+    private static void LegacyProducts()
+    {
+        const string rollup = "28bc880e-0592-4cbf-8f95-c79b17911d5f";
+        const string servicePack = "68c5b0a3-d1a6-4553-ae49-01d3a7827828";
+        const string definitions = "e0789628-ce08-4437-be74-2495b842f43b";
+        const string critical = "e6cf1350-c01b-414d-a61f-263d14d133b4";
+        var source = new UpdateSourceDouble();
+        var adapter = new WindowsUpdates(source.Create, _ => { });
+
+        // Product and article pairs from the Microsoft Update Catalog. The localized
+        // display text deliberately contains no clue about the product family.
+        foreach (var example in new[]
+        {
+            new[] { "Windows Server 2008", "5012658" }, new[] { "Windows Server 2008 R2", "5021291" },
+            new[] { "Windows Server 2012", "5071505" }, new[] { "Windows Server 2012 R2", "5055557" },
+            new[] { "SQL Server 2008", "4057114" }, new[] { "SQL Server 2008 R2", "4057113" },
+            new[] { "Microsoft SQL Server 2012", "4532098" }, new[] { "Microsoft SQL Server 2014", "4032542" }
+        })
+            source.Rows.Add(new UpdateDouble { Product = example[0], KBArticleIDs = new[] { example[1] }, Title = "更新プログラム" });
+
+        source.Rows[4].EulaAccepted = false;
+        source.Rows[4].EulaText = "Legacy SQL terms";
+        var approved = adapter.Scan();
+        Check.Equal(8, approved.Count, "The scan retains all legacy catalog entries");
+        Check.True(approved.Take(4).All(p => p.Allowed && !p.Sql), "All four legacy server security rollups are eligible");
+        Check.True(approved.Skip(4).All(p => p.Allowed && p.Sql), "Every legacy SQL product needs dedicated approval");
+        Check.True(source.Criteria.Contains("IsAssigned=1") && source.Criteria.Contains("DeploymentAction='Installation'"),
+            "Legacy products use the same WUA assignment and deployment criteria");
+        Check.True(source.UserLocale == 1033 && !source.CanAutomaticallyUpgradeService,
+            "Catalog language is stable and the search cannot upgrade the agent");
+        var plan = new Job
+        {
+            BackupConfirmed = true, StartUtc = Timing.Minute, EndUtc = 61 * Timing.Minute, Updates = approved
+        };
+        Check.Throws<InvalidOperationException>(() => Safety.CheckPlan(plan, plan.StartUtc), "SQL approval remains mandatory");
+        plan.SqlApproved = true;
+        Check.Throws<InvalidOperationException>(() => Safety.CheckPlan(plan, plan.StartUtc), "SQL consent cannot replace license approval");
+        plan.LicenseApproved = true;
+        Safety.CheckPlan(plan, plan.StartUtc);
+        adapter.Validate(approved);
+        Check.True(!source.Rows[4].EulaAccepted, "Revalidating a consented plan never accepts the license");
+        approved[4].Sql = false;
+        Check.Throws<InvalidOperationException>(() => adapter.Validate(approved), "A legacy SQL offer cannot be reclassified as Windows");
+        approved[4].Sql = true;
+        source.Rows[0].RevisionNumber++;
+        Check.Throws<InvalidOperationException>(() => adapter.Validate(approved), "A changed rollup revision requires fresh approval");
+
+        source.Rows.Clear();
+        source.Rows.AddRange(new[]
+        {
+            new UpdateDouble { Product = "SQL Server 2008 R2", Classification = critical },
+            new UpdateDouble { Product = "Windows Server 2008 R2", Classification = rollup },
+            new UpdateDouble { Product = "SQL Server 2008", Classification = servicePack },
+            new UpdateDouble { Product = "Microsoft SQL Server 2012", Classification = definitions },
+            new UpdateDouble { Product = "Windows Server 2012 R2", BrowseOnly = true },
+            new UpdateDouble { Product = "Windows Server 2012", DeploymentAction = 4 },
+            new UpdateDouble { Product = "Windows Server 2012 R2 Preview" },
+            new UpdateDouble { Product = "SQL Server 2008 R2 Reporting Services" },
+            new UpdateDouble { Product = "Windows Server 2008", OtherProduct = "SQL Server 2008" },
+            new UpdateDouble { Product = "Windows 7", Title = "Windows Server 2008 R2 Security Monthly Quality Rollup" }
+        });
+        var filtered = adapter.Scan();
+        Check.True(filtered[0].Allowed && filtered[0].Sql, "A critical SQL update retains the SQL approval requirement");
+        Check.True(filtered.Skip(1).All(p => !p.Allowed), "Optional, mixed, near-match and non-security legacy offers stay excluded");
     }
 
     private static void LateCompletion()
@@ -172,11 +239,19 @@ public sealed class UpdateDouble
     public string UpdateID { get; } = Guid.NewGuid().ToString();
     public int RevisionNumber { get; set; } = 7;
     public string Title { get; set; } = "Update";
-    public string[] KBArticleIDs => new[] { "1234" };
+    public string[] KBArticleIDs { get; set; } = new[] { "1234" };
     public string Product { get; set; } = "Windows Server 2019";
+    public string OtherProduct { get; set; }
     public string Classification { get; set; } = "0fa1201d-4330-4fa8-8ae9-b877473b6441";
-    public UpdateDouble[] Categories => new[] { new UpdateDouble { Type = "Product", Product = Product },
-        new UpdateDouble { Type = "UpdateClassification", Classification = Classification } };
+    public IEnumerable<UpdateDouble> Categories
+    {
+        get
+        {
+            yield return new UpdateDouble { Type = "Product", Product = Product };
+            if (OtherProduct != null) yield return new UpdateDouble { Type = "Product", Product = OtherProduct };
+            yield return new UpdateDouble { Type = "UpdateClassification", Classification = Classification };
+        }
+    }
     public string Type { get; set; }
     public string Name => Product;
     public string CategoryID => Classification;
@@ -185,7 +260,7 @@ public sealed class UpdateDouble
     public bool CanRequestUserInput { get; set; }
     public bool BrowseOnly { get; set; }
     public bool CanRequireSource => false;
-    public int DeploymentAction => 1;
+    public int DeploymentAction { get; set; } = 1;
     public bool EulaAccepted { get; set; } = true;
     public string EulaText { get; set; } = "";
     public void AcceptEula() => EulaAccepted = true;

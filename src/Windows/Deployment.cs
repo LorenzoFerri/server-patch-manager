@@ -11,6 +11,16 @@ namespace ServerPatch.Windows;
 /// <summary>Import the reviewed package archive embedded by the technician in the installer.</summary>
 public static class Deployment
 {
+    // Exit codes shared with the bootstrapper. Only 10 authorizes a new machine install.
+    public static int CheckPackages()
+    {
+        var issue = PackageEnvironment.Inspect(Environment.OSVersion.Version.Build, out var canInstall);
+        if (canInstall) return 10;
+        if (issue.Length > 0) return 11;
+        new ChocolateyRunner().VerifyInstallation();
+        return 0;
+    }
+
     public static async Task ProvisionAsync(IStore store, IFeed feed, string directory, string digest)
     {
         using var admission = store.Acquire();

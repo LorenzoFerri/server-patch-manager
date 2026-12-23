@@ -37,13 +37,15 @@ public sealed class ChocolateyRunner : IChocolateyRunner
         return "\"" + arg + new string('\\', arg.Length - arg.TrimEnd('\\').Length) + "\"";
     }
 
+    internal void VerifyInstallation() => _ = installRoot.Value;
+
     public CliResult Run(params string[] args) => Execute(installRoot.Value, args);
 
     private static string ResolveRoot()
     {
-        var root = Environment.GetEnvironmentVariable("ChocolateyInstall", EnvironmentVariableTarget.Machine);
-        if (string.IsNullOrWhiteSpace(root) || Path.GetPathRoot(root)?.Length != 3 || root[1] != ':')
-            throw new InvalidOperationException("Install Chocolatey CLI 2.x for this machine before managing applications.");
+        var issue = PackageEnvironment.Inspect(Environment.OSVersion.Version.Build);
+        if (!string.IsNullOrEmpty(issue)) throw new InvalidOperationException(issue);
+        var root = PackageEnvironment.InstallRoot;
 
         // In CLI 1.x, 'list' can search a remote feed. Reject it before querying inventory.
         var result = Execute(root, "--version");

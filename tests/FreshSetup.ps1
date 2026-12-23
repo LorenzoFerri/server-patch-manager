@@ -4,9 +4,8 @@ if ([Environment]::GetEnvironmentVariable('ChocolateyInstall', 'Machine')) {
     throw 'Use a clean image without Chocolatey.'
 }
 $installer = 'C:\Payload\ServerPatchManager-Setup.exe'
-$result = Start-Process $installer -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=C:\setup.log' -Wait -PassThru
+$result = Start-Process $installer -ArgumentList '/S' -Wait -PassThru
 if ($result.ExitCode -ne 0) {
-    Get-Content C:\setup.log -Tail 40
     throw "Offline setup failed, exit code $($result.ExitCode)."
 }
 $root = [Environment]::GetEnvironmentVariable('ChocolateyInstall', 'Machine')
