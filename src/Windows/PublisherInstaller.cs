@@ -21,13 +21,13 @@ internal sealed class PublisherInstaller
     private const long MaxBytes = 1L << 30;
     private readonly string root;
     private readonly HttpClient client;
-    private readonly Func<ProcessStartInfo, int> run;
+    private readonly Func<string, ProcessStartInfo, int> run;
     private readonly Func<RunningProcess?> everythingService;
     private readonly Func<string, RunningProcess[]> findProcesses;
 
     internal PublisherInstaller(string root, HttpClient client) : this(root, client, Execute) { }
 
-    internal PublisherInstaller(string root, HttpClient client, Func<ProcessStartInfo, int> run,
+    internal PublisherInstaller(string root, HttpClient client, Func<string, ProcessStartInfo, int> run,
         Func<RunningProcess?> everythingService = null, Func<string, RunningProcess[]> findProcesses = null)
     {
         this.root = root;
@@ -106,7 +106,7 @@ internal sealed class PublisherInstaller
         StoreDirectory.VerifyDirectory(root);
         var directory = StoreDirectory.Create(Path.Combine(root, "Installer-" + Guid.NewGuid().ToString("N")));
         var path = Path.Combine(directory, target.FileName);
-        bool starting = false;
+        bool starting = false, pending = false;
         try
         {
             try
@@ -138,7 +138,7 @@ internal sealed class PublisherInstaller
                 });
                 beforeInstall();
                 starting = true;
-                int code = run(command);
+                int code = run(app.ProductId, command);
                 result.Code = code.ToString(CultureInfo.InvariantCulture);
                 result.Success = code is 0 or 3010;
                 result.Restart = code is 3010 or 1641 or 350 or 1604;
@@ -157,10 +157,18 @@ internal sealed class PublisherInstaller
                     result.Message = "Il servizio Everything era attivo prima dell’aggiornamento e ora è fermo o assente. Verifica il servizio.";
                 }
             }
+            catch (InstallerProcess.PendingException)
+            {
+                pending = true;
+                throw;
+            }
             finally
             {
-                File.Delete(path);
-                Directory.Delete(directory);
+                if (!pending)
+                {
+                    File.Delete(path);
+                    Directory.Delete(directory);
+                }
             }
         }
         catch (Exception error) when (starting && error is not OutOfMemoryException)
@@ -257,8 +265,9 @@ internal sealed class PublisherInstaller
         };
     }
 
-    private static int Execute(ProcessStartInfo command)
+    private static int Execute(string productId, ProcessStartInfo command)
     {
+        if (productId is "winrar" or "sumatrapdf") return InstallerProcess.Run(command);
         using var process = Process.Start(command) ?? throw new InvalidOperationException("Impossibile avviare il programma di installazione.");
         process.WaitForExit();
         return process.ExitCode;

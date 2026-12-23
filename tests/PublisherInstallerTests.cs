@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.IO;
 using System.Net;
 using System.Net.Http;
@@ -61,8 +62,32 @@ internal static class PublisherInstallerTests
             }
         }
         var root = StoreDirectory.Create(Path.Combine(Path.GetTempPath(), "Publisher tests " + Guid.NewGuid().ToString("N")));
-        try { Exercise(root); }
+        try
+        {
+            Exercise(root);
+            if (Environment.OSVersion.Platform == PlatformID.Win32NT &&
+                Array.IndexOf(Environment.GetCommandLineArgs(), "--windows") >= 0)
+                VerifyNativeChildCompletion(root);
+        }
         finally { Directory.Delete(root, true); }
+    }
+
+    private static void VerifyNativeChildCompletion(string root)
+    {
+        // The launcher exits immediately. Only its separate child signals completion.
+        string name = "ServerPatchInstallerTest-" + Guid.NewGuid().ToString("N");
+        using var done = new EventWaitHandle(false, EventResetMode.ManualReset, name);
+        string shell = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe");
+        var command = new ProcessStartInfo
+        {
+            FileName = Path.Combine(Environment.SystemDirectory, "cmd.exe"),
+            Arguments = $"/d /c start \"\" /b \"{shell}\" -NoProfile -NonInteractive -Command " +
+                $"\"[System.Threading.EventWaitHandle]::OpenExisting('{name}').Set()\" & exit /b 37",
+            WorkingDirectory = root,
+            UseShellExecute = false, CreateNoWindow = true
+        };
+        Check.Equal(37, InstallerProcess.Run(command), "Preserve the launcher's exit code");
+        Check.True(done.WaitOne(0), "Wait for the child process even after the launcher exits");
     }
 
     private static void Exercise(string root)
@@ -78,9 +103,10 @@ internal static class PublisherInstallerTests
         var endpoint = new Endpoint();
         using var client = new HttpClient(endpoint);
         int admissions = 0, launches = 0, exit = 3010;
-        var installer = new PublisherInstaller(root, client, start =>
+        var installer = new PublisherInstaller(root, client, (productId, start) =>
         {
             launches++;
+            Check.Equal(app.ProductId, productId, "Route by approved product identity");
             Check.Equal(launches, admissions, "Guard runs before every launch");
             Check.True(!start.UseShellExecute && start.CreateNoWindow && start.Arguments == OnlineRules.Arguments(app)
                 && start.FileName == Path.Combine(start.WorkingDirectory, "installer.exe"), "Only locally configured switches");
@@ -175,6 +201,33 @@ internal static class PublisherInstallerTests
         }
         Check.Equal(5, launches, "Exactly one execution per verified and admitted update");
         Everything(root, image);
+        SelfExtractors(root, image);
+    }
+
+    private static void SelfExtractors(string root, byte[] image)
+    {
+        using var client = new HttpClient(new Endpoint { Reply = _ => Download(image) });
+        foreach (var product in new[] { "winrar", "sumatrapdf" })
+        {
+            var app = new AppInfo { ProductId = product, Installer = "exe", Architecture = "x64", Locale = "it" };
+            var target = new PackageInfo
+            {
+                Id = product, Hash = Hash(image), FileName = "installer.exe",
+                Source = product == "winrar" ? "https://www.rarlab.com/rar/winrar-x64-723it.exe" :
+                    "https://www.sumatrapdfreader.org/dl/rel/3.6/SumatraPDF-3.6-64-install.exe"
+            };
+            var change = new AppChange { Before = app, Target = target };
+            string pendingPath = null;
+            var installer = new PublisherInstaller(root, client, (id, start) =>
+            {
+                Check.Equal(product, id, "The injected executor receives the self-extractor");
+                pendingPath = start.FileName;
+                throw new InstallerProcess.PendingException(start.WorkingDirectory, new TimeoutException());
+            }, findProcesses: _ => Array.Empty<RunningProcess>());
+            var result = installer.ApplyAsync(change, null, () => { }).GetAwaiter().GetResult();
+            Check.True(!result.Success && result.RequiredReview && File.Exists(pendingPath),
+                "A pending child requires review and keeps its protected installer");
+        }
     }
 
     private static void Everything(string root, byte[] image)
@@ -197,7 +250,7 @@ internal static class PublisherInstallerTests
             queries++;
             return pid > 0 ? new RunningProcess(pid, serviceSession) : null;
         }
-        var installer = new PublisherInstaller(root, client, _ => { pid = nextPid; return exit; },
+        var installer = new PublisherInstaller(root, client, (_, _) => { pid = nextPid; return exit; },
             ReadService, name => name == "everything64" ? Array.Empty<RunningProcess>() : processes);
         ItemResult Apply() => installer.ApplyAsync(change, null, () => { }).GetAwaiter().GetResult();
         void Block(string reason) => Check.Throws<InvalidOperationException>(() => installer.CheckIdle("everything"), reason);
