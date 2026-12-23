@@ -6,20 +6,20 @@ if ($env:GITHUB_ACTIONS -ne 'true' -or $env:SPM_RUNNER -ne 'github-hosted') {
 }
 $folder = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'server2008-x86')
 $origin = 'https://download.microsoft.com/download/9/3/6/9368f957-cff4-4f0a-b228-f43af06145b1'
-# The entity tags identify the Microsoft CDN objects. They are not SHA-256 digests.
+# SHA-256 of the official volumes independently checked in the local lab and on Actions.
 $parts = @(
-    @{ File = 'Windows2008Fullx86Ent.part01.exe'; Bytes = 734003200; Tag = '0xC2228E84714D073CA37F985E94C6FE54BC4D13EE46147FDBA8BEF3D888017F13' }
-    @{ File = 'Windows2008Fullx86Ent.part02.rar'; Bytes = 734003200; Tag = '0xF136F31121633A39CEB7BE03A9EFCFFC21ED04F677822FDB5977000D114EE6CD' }
-    @{ File = 'Windows2008Fullx86Ent.part03.rar'; Bytes = 484091051; Tag = '0x0C8E133000083D60910B3DC2A32EA4C326BA302447C91052B52DA40326F16C41' }
+    @{ File = 'Windows2008Fullx86Ent.part01.exe'; Bytes = 734003200; Sha256 = 'B13F21B88389DF2EED78193FA2379B1CA6ACEC616A10008486B35466A0537700' }
+    @{ File = 'Windows2008Fullx86Ent.part02.rar'; Bytes = 734003200; Sha256 = '1D7F25BB2348ECBFC5C02B77CA0A1CBD12A9BDC9B5FA915C7395E30B06C73F8E' }
+    @{ File = 'Windows2008Fullx86Ent.part03.rar'; Bytes = 484091051; Sha256 = '7688BCA0D8B200FD2CEE5BED7403304A3A5F80B4DE65625CEB31143197AEF0B0' }
 )
 foreach ($part in $parts) {
     $file = Join-Path $folder.FullName $part.File
-    curl.exe --fail --silent --show-error --proto '=https' --output $file --dump-header "$file.headers" "$origin/$($part.File)"
+    curl.exe --fail --silent --show-error --proto '=https' --output $file "$origin/$($part.File)"
     if ($LASTEXITCODE -ne 0 -or (Get-Item $file).Length -ne $part.Bytes -or
-        !(Select-String -Path "$file.headers" -Pattern ('^ETag:\s*"' + $part.Tag + '"\s*$') -Quiet)) {
+        (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $part.Sha256) {
         throw "The Microsoft volume has changed or was incomplete. Review $($part.File)."
     }
-    Write-Host "$($part.File) SHA-256 $((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash)"
+    Write-Host "$($part.File) SHA-256 $($part.Sha256)"
 }
 $diskName = 'Windows2008Fullx86Ent.vhd'
 $path = Join-Path $folder.FullName $diskName
