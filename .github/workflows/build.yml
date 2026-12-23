@@ -63,18 +63,19 @@ jobs:
         run: |
           $installer = Join-Path $env:RUNNER_TEMP 'nsis-3.13-setup.exe'
           $compiler = Join-Path $env:RUNNER_TEMP 'NSIS'
-          Invoke-WebRequest 'https://downloads.sourceforge.net/project/nsis/NSIS%203/3.13/nsis-3.13-setup.exe' -OutFile $installer
+          curl.exe --fail --silent --show-error --location --proto '=https' --output $installer 'https://downloads.sourceforge.net/project/nsis/NSIS%203/3.13/nsis-3.13-setup.exe'
+          if ($LASTEXITCODE -ne 0) { throw 'NSIS download failed' }
           if ((Get-FileHash $installer).Hash -ne 'DB9A1038BBC0E53FEF24F423FD609979BD578E942F1BE1198DB186D1C42652A3') {
-            throw 'Unexpected NSIS installer digest'
+            throw "Unexpected NSIS installer digest $((Get-FileHash $installer).Hash) for $((Get-Item $installer).Length) bytes"
           }
-          $result = Start-Process $installer -ArgumentList "/S /D=$compiler" -PassThru -Wait
-          if ($result.ExitCode -ne 0) { throw 'Compiler setup failed' }
-          & "$compiler\makensis.exe" /WX .\tests\SetupTests.nsi
+          7z x -y "-o$compiler" $installer
+          if ($LASTEXITCODE -ne 0) { throw 'Compiler extraction failed' }
+          & "$compiler\Bin\makensis.exe" /WX .\tests\SetupTests.nsi
           if ($LASTEXITCODE -ne 0) { throw 'Setup test compilation failed' }
           $result = Start-Process .\artifacts\SetupTests.exe -PassThru -Wait
           if ($result.ExitCode -ne 0) { throw "Incorrect runtime selection on build $($result.ExitCode)" }
           Write-Host 'Setup prerequisite decisions passed for all build profiles.'
-          & .\installer\Build-Setup.ps1 -Compiler "$compiler\makensis.exe"
+          & .\installer\Build-Setup.ps1 -Compiler "$compiler\Bin\makensis.exe"
       - name: Install twice with existing prerequisites and verify shortcuts
         shell: pwsh
         run: |
