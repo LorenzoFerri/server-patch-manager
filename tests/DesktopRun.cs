@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -138,14 +139,17 @@ internal static class DesktopRun
             Console.WriteLine($"Session  {variantId} {to}  {saved.Phase}  {saved.Status}");
             foreach (var result in saved.Results) Console.WriteLine($"Result {result.Code} {result.Message}");
             foreach (var warning in saved.Warnings) Console.WriteLine($"Warning {warning}");
-            Check.True(saved.Phase == Phase.Completed && saved.Checked && !saved.NeedsReview &&
+            // A background service can stop on an otherwise fully verified runner.
+            // Keep all warnings in the log and require the report and the exact installed result.
+            Check.True(saved.Phase is Phase.Completed or Phase.Warnings && saved.Checked &&
+                File.Exists(saved.ReportPath) && !saved.NeedsReview &&
                 !saved.Deferred && !saved.RestartNeeded && saved.RestartUtc == 0 && saved.Updates.Count == 0 &&
                 saved.BackupConfirmed && saved.AdvancedApproved == advanced, "Session did not finish as authorized.");
             var change = saved.Apps.Single();
             var outcome = saved.Results.Single();
             Check.True(change.IsInstall == (from == "") && change.Before.PackageId == variantId &&
                 change.Before.Version == from && change.Target.Id == variantId && change.Target.Version == to &&
-                outcome.Id == variantId && outcome.Success && Versions.Same(outcome.Version, to),
+                outcome.Id == variantId && outcome.Success && !outcome.RequiredReview && Versions.Same(outcome.Version, to),
                 "Persisted outcome differs from the approved application change.");
         }
 

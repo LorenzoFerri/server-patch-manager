@@ -49,6 +49,23 @@ internal static class OnlineFixture
         Console.WriteLine($"Windows Server build {build}. Test mode {(desktop ? "WinForms" : "clean container")}.");
     }
 
+    public static void Candidates(string path)
+    {
+        var inventory = new WindowsInventory();
+        using var online = new OnlineUpdates(inventory, "");
+        var installed = inventory.Read();
+        var catalog = Products.Catalog();
+        var variants = File.ReadAllLines(path).Select(id => catalog.Single(a => a.PackageId == id)).ToList();
+        Check.True(variants.Select(v => v.ProductId).Distinct().Count() == variants.Count &&
+            catalog.All(a => variants.Any(v => v.ProductId == a.ProductId)), "Matrix must cover each profile once.");
+        foreach (var app in variants)
+        {
+            string status = !online.Supports(app) ? "Unsupported" :
+                installed.Any(item => Products.Conflicts(app, item)) ? "Already installed or conflicting" : "Ready";
+            Console.WriteLine($"{app.PackageId}|{status}");
+        }
+    }
+
     public static void Run(string variant, bool desktop)
     {
         AssertDisposable(desktop);
