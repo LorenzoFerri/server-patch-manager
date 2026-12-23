@@ -16,9 +16,9 @@ namespace ServerPatch.Tests;
 // Only a disposable lab may prefer the previous stable release for an empty machine.
 internal static class OnlineFixture
 {
-    private static string SelectRelease(AppInfo app, IReadOnlyList<string> versions)
+    private static string SelectFirstInstall(AppInfo app, IReadOnlyList<string> versions)
     {
-        if (app.Version != "") return versions[0];
+        Check.True(app.Version == "", "Only first installations may request a previous release.");
         var prior = versions.FirstOrDefault(v => Versions.Compare(v, versions[0]) < 0)
             ?? throw new NotSupportedException("Two different stable releases are required.");
         Console.WriteLine($"WinGet {app.PackageId} · {prior} -> {versions[0]}");
@@ -78,7 +78,7 @@ internal static class OnlineFixture
         Check.True(!store.History().Any(), "The machine already has maintenance history.");
         var inventory = new WindowsInventory();
         using var online = currentOnly ? new OnlineUpdates(inventory, store.Root) :
-            new OnlineUpdates(inventory, store.Root, SelectRelease);
+            new OnlineUpdates(inventory, store.Root, SelectFirstInstall);
         using var session = new AppSession(store, inventory, online);
         var service = session.Service;
         ApplicationCatalog.RequireAbsent(item, inventory.Read());

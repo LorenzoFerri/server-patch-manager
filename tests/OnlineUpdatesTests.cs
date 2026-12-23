@@ -116,6 +116,13 @@ internal static class OnlineUpdatesTests
         requested = "26.04";
         Check.Throws<InvalidDataException>(() => online.FindAsync(web.App, default).GetAwaiter().GetResult(),
             "A release outside the version list cannot be selected");
+        web.App.Version = change.Target.Version;
+        web.Registrations.Add(web.App);
+        var update = (await catalog.DiscoverAsync(new Settings(), null, default)).Single().Offer;
+        Check.True(update != null && !update.IsInstall && update.Target.Version == "26.06",
+            "An installation selector must never override the production update lookup");
+        web.Registrations.Clear();
+        web.App.Version = "";
         await online.ValidateAsync(change, default);
         var calls = web.Calls.Count;
         void Refuse(string reason) => Check.Throws<InvalidOperationException>(

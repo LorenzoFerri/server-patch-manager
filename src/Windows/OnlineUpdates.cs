@@ -22,7 +22,7 @@ public sealed class OnlineUpdates : IOnlineUpdates, IDisposable
     private readonly PublisherInstaller installer;
     private readonly int build;
     private readonly bool os64;
-    private readonly Func<AppInfo, IReadOnlyList<string>, string> selectRelease;
+    private readonly Func<AppInfo, IReadOnlyList<string>, string> selectFirstInstall;
 
     public OnlineUpdates(IInventory inventory, string root) : this(inventory, root, Latest) { }
 
@@ -38,7 +38,7 @@ public sealed class OnlineUpdates : IOnlineUpdates, IDisposable
     internal OnlineUpdates(IInventory inventory, string root, HttpMessageHandler handler, int build, bool os64,
         Func<AppInfo, IReadOnlyList<string>, string> selector)
     {
-        selectRelease = selector ?? throw new ArgumentNullException(nameof(selector));
+        selectFirstInstall = selector ?? throw new ArgumentNullException(nameof(selector));
         this.inventory = inventory;
         this.build = build;
         this.os64 = os64;
@@ -97,7 +97,9 @@ public sealed class OnlineUpdates : IOnlineUpdates, IDisposable
         var id = OnlineRules.Identifier(app, build, os64);
         var releases = await ReleasesAsync(app, id, token).ConfigureAwait(false);
         if (releases.Count == 0) throw new NotSupportedException("Nessuna versione stabile compatibile nel catalogo.");
-        var version = selectRelease(app, releases);
+        // A lab may select a prior release only when the product is absent.
+        // Upgrades always use the same selection as the shipped application.
+        var version = app.Version == "" ? selectFirstInstall(app, releases) : Latest(app, releases);
         if (!releases.Contains(version, StringComparer.Ordinal))
             throw new InvalidDataException("La versione selezionata non compare nel catalogo WinGet.");
         return await ResolveAsync(app, id, version, token).ConfigureAwait(false);
