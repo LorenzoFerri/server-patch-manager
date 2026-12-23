@@ -1,24 +1,40 @@
 # Windows Server lab protocol
 
-**Live maintenance remains unverified on every target.** We have no results from real Windows Server 2008 through 2019 hosts. Use isolated, restorable machines and keep console access.
+**End-to-end desktop maintenance remains unverified on every target.** We have no results from real Windows Server 2008 through 2019 hosts. Use isolated, restorable machines and keep console access.
 
 ## Evidence and limits
 
+Use the [CI run](https://github.com/LorenzoFerri/server-patch-manager/actions/workflows/build.yml) for the exact release tag. This table describes test coverage. A successful adapter test does not establish end-to-end maintenance on a desktop server.
+
 | Check | What it exercises | Limit |
 | --- | --- | --- |
-| [Compatibility fixtures](../tests/CompatibilityTests.cs) and [maintenance simulations](../tests/MaintenanceTests.cs) | Numeric builds, WMI roles, desktop eligibility, missing capabilities, planned installation and restart decisions | Host observations, installer results and reboots are simulated. |
-| [Setup fixtures](../tests/SetupTests.nsi) | Selects runtime and package prerequisites by build and installed .NET release | Simulates installer decisions without installing .NET on older systems. |
-| [PowerShell fixtures](../tests/LegacyAudit.Tests.ps1) | Localized captions, registry views and optional update searches with simulated data | No old Windows PowerShell host or real update server is involved. |
-| [Windows CI](https://github.com/LorenzoFerri/server-patch-manager/actions/workflows/build.yml) | Server 2022 and 2025 runners, six regional formats, synthetic UI data, read-only native checks, setup and repair | Changing process culture does not change the OS language. Check the run for the exact commit before claiming a pass. |
-| Disconnected Server Core 2022 container | Fresh setup with the bundled CLI, then a local, script-free Chocolatey package upgrade through the production adapter | A text file represents Windows product inventory. Core is excluded from maintenance. |
+| [Compatibility](../tests/CompatibilityTests.cs) and [maintenance](../tests/MaintenanceTests.cs) | Build, roles, configuration, eligibility, scheduling, installation and reboot decisions | Simulated hosts, update results and reboots. |
+| [Launcher fixtures](../tests/SetupTests.nsi) | Simulates .NET release selection for old and current Windows builds | No real legacy OS or x86 hardware is exercised. |
+| Windows Server 2022 and 2025 runners | Six regional formats, synthetic WinForms data, [read-only native integration](../tests/WindowsSmoke.cs), [portable startup and cleanup](../tests/Portable.ps1) | Process culture differs from OS language. No live Windows patch installation or reboot. |
+| [Connected Server Core 2022 container](../tests/OnlineFixture.cs) | An older 7-Zip x64 MSI and x86 EXE are installed on separate disposable images using pinned digests. The production catalog and installer must find and download a newer release, verify its digest, upgrade once and check the registry entry, the file version and the PE architecture. | One product on a 64-bit operating system. The 32-bit EXE runs under WoW64. The test invokes the adapter independently of the desktop maintenance policy. |
+| [Disconnected Server Core 2022 container](../tests/FreshSetup.ps1) | Portable launch and cleanup on a clean image with networking disabled | This tests startup only. Server Core remains excluded from desktop maintenance. |
+| [Native inventory](../legacy/README.md) and [PowerShell fixtures](../tests/LegacyAudit.Tests.ps1) | Independent tools retained in the repository | Neither tool is a separate release asset. |
+
+## Build and probe the launcher
+
+Build on Windows with the .NET SDK, .NET Framework 4.6.2 reference assemblies and [NSIS 3.13](https://nsis.sourceforge.io/Download). The [build script](../installer/Build-Setup.ps1) verifies the pinned Microsoft redistributable by SHA-256 and Authenticode. Run from the repository root. Use an elevated session for the last two lines.
+
+~~~powershell
+dotnet build ServerPatch.sln -c Release
+.\installer\Build-Setup.ps1
+$check = Start-Process .\artifacts\ServerPatchManager.exe -ArgumentList '/S' -Wait -PassThru
+$check.ExitCode
+~~~
+
+The released file is `ServerPatchManager-0.3.0-preview.1.exe`. The launcher accepts only normal startup and the uppercase `/S` probe. The probe loads the application assemblies and checks their versions and the product catalog without opening the UI or installing prerequisites. Expect exit code 0 on success, 87 for invalid arguments, 1633 for an unsupported build and 1603 for a missing runtime or launch failure. Interactive .NET installation can also return 1602 if declined or 3010 if Windows requires a restart.
 
 ## Test matrix
 
-Every cell below tracks a real end-to-end lab run. Use the same versioned setup on all targets. Verify a restore, check [servicing prerequisites](setup.md#before-setup) and use a controlled update source. Test full desktop installations first. In separate Core and cluster cases, verify maintenance is refused. Do not expect the .NET application to load on Server 2008 SP2 Core.
+Every cell below tracks a real end-to-end lab run. Use the same portable executable on all targets. Verify a restore, check [servicing prerequisites](setup.md#requisiti-del-server) and use a controlled update source. Test full desktop installations first. In separate Core and cluster cases, verify maintenance is refused. Do not expect the .NET application to load on Server 2008 SP2 Core.
 
 | Windows Server | Build | Architecture | Windows Update | Application upgrades |
 | --- | --- | --- | --- | --- |
-| 2008 SP2 | 6002, 6003 | x86 and x64 | Pending | Unavailable |
+| 2008 SP2 | 6002, 6003 | x86 and x64 | Pending | Pending, limited catalog |
 | 2008 R2 SP1 | 7601 | x64 | Pending | Pending |
 | 2012 | 9200 | x64 | Pending | Pending |
 | 2012 R2 | 9600 | x64 | Pending | Pending |
@@ -31,27 +47,19 @@ Run each target in English and Italian. Repeat representative cases in German an
 
 ## Baseline on every VM
 
-Check framework selection on a fresh image and reuse of existing prerequisites on repair. Confirm setup never restarts the VM. If a prerequisite requests a restart, perform it manually, rerun setup and verify the installed shortcuts. Compare Windows-only eligibility with and without Chocolatey.
-
-Run the audit from the installed application directory in elevated PowerShell. For separate read-only testing without .NET, follow the [native inventory checklist](../legacy/README.md).
-
-~~~powershell
-$audit = Start-Process .\ServerPatch.exe -ArgumentList audit -Wait -PassThru
-$audit.ExitCode
-Get-ChildItem "$env:ProgramData\ServerPatchManager\Reports" -Recurse -Filter report.html
-~~~
-
-Compare build, boot, services, shares, software and offers with independent Windows inventory and update history. Confirm no task, installation or restart occurred. Repeat with the update source unavailable. Expect a nonzero exit and an incomplete result. If WUA reports `0x80248014`, leave the revision unconfirmed and verify that the manager preserves the configured update source. Verify an ordinary user cannot modify machine state or staged binaries.
+1. On a VM that predates .NET 4.6.2 and lacks a compatible runtime, decline the prompt and check that nothing was installed. Repeat with consent. If Windows requests a restart, perform it manually in a safe window and reopen the executable. On a VM with a suitable runtime, expect only the normal elevation prompt. Confirm that closing the app removes its temporary folder and leaves no shortcuts or application registration. Inspect the protected state under `%ProgramData%\ServerPatchManager`.
+2. Test online discovery with default settings. Both the operator and any scheduled SYSTEM worker need trusted HTTPS access to `api.github.com`, `raw.githubusercontent.com` and the relevant [approved publisher and redirect hosts](../src/Windows/OnlineRules.cs). On older hosts verify TLS 1.2 client support, usable cipher suites, trusted roots, clock and proxy policy. A GitHub limit or failed TLS handshake must appear as a failed lookup. Do not relax certificate checks.
+3. Compare build, boot, services, shares, software and offers with independent Windows inventory and update history. Disable the controlled update source and repeat. If Windows Update Agent reports `0x80248014`, leave the revision unconfirmed and preserve the configured source. Verify an ordinary user cannot modify machine state or staged binaries.
 
 ## Desktop workflow
 
 Restore between independent cases. Record each session ID and preserve sanitized evidence before reverting.
 
-1. Open all nine views. Filter and sort selections, verify hidden choices in the plan, cancel confirmation and check for zero changes. Round-trip a profile and reject an invalid reserve.
+1. Choose **Server → Cerca aggiornamenti**. Check the Windows and application summaries separately and verify the proposed standard selection. Open all nine views. Filter and sort selections, verify hidden choices in the plan, cancel confirmation and check for zero changes. Round-trip a profile and reject an invalid reserve.
 2. Scan Windows Update and WSUS separately. Check SQL consent, license changes, exclusive updates and withdrawn revisions. Install one approved patch immediately. Compare progress, results, installed revision and restart flags with Windows. Expect no application-initiated restart.
-3. Repeat without Chocolatey. On Server 2008 R2 SP1 and later, add machine-wide Chocolatey CLI 2.x and reviewed self-contained packages. Verify online lookup, local archive transfer using a separately supplied digest, rejection of a changed package, explicit adoption and version agreement between Windows and Chocolatey. Exercise suspension, resumption and pruning.
-4. Schedule and cancel a plan. Repeat with a restart-required update. Close the UI and sign out. Verify SYSTEM tasks, UTC boundaries, one restart within the approved minute, changed boot identity, post-boot checks and operator-only logon display. Test early restart consent and cancellation while waiting.
-5. Reopen Sessions and compare logs, CBS and reports. Inspect the diagnostic ZIP for sensitive data. Test optional Acronis checks with fresh, stale, ambiguous and wrong-tenant lab snapshots.
+3. Upgrade one recognized machine-wide application directly. Compare architecture, locale, installer format, approved URL and SHA-256 with the [WinGet manifest](https://github.com/microsoft/winget-pkgs). Verify the installed version. On 2008 SP2 x86 test 7-Zip, Everything and WinMerge separately. Record unsupported, ambiguous or missing variants without claiming an upgrade. Test changes to the approved manifest, a digest mismatch, an unapproved redirect and a running application. No installer should start in these cases.
+4. Schedule and cancel a plan. Repeat with a restart-required update. Close the UI and sign out. Move the original launcher away. Verify the protected runtime copy, SYSTEM tasks, UTC boundaries, one restart within the approved minute, changed boot identity, post-boot checks and operator-only logon display. Test early restart consent and cancellation while waiting.
+5. Reopen **Sessioni** and compare logs, CBS and reports. Inspect the diagnostic ZIP for sensitive data. Test optional Acronis checks with fresh, stale, ambiguous and wrong-tenant lab snapshots.
 
 ## Faults and separate role labs
 
