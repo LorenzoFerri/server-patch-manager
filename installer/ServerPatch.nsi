@@ -22,7 +22,6 @@ SilentInstall silent
 
 Var Arguments
 Var Workspace
-Var Code
 
 Function Cleanup
   ${If} $Workspace != ""
@@ -122,7 +121,8 @@ Function InstallFramework
   Call ReadFramework
   ${If} $Runtime != 0
   ${OrIf} $Code != 0
-    !insertmacro Stop 1603 "Installazione di .NET Framework 4.6.2 non riuscita (codice $Code). Verifica i prerequisiti di Windows e consulta il registro di installazione di Microsoft."
+    Call DescribeFrameworkFailure
+    !insertmacro Stop 1603 "$FrameworkError"
   ${EndIf}
 FunctionEnd
 
