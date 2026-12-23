@@ -13,6 +13,7 @@ namespace ServerPatch.Core;
 public sealed class ApplicationCatalog
 {
     private static readonly StringComparer Id = StringComparer.OrdinalIgnoreCase;
+    private const string JavaNotice = "Solo confronto con WinGet. Prima di aggiornare JRE 8 verifica la licenza Oracle, le applicazioni dipendenti e la rimozione della versione precedente.";
     private static readonly Dictionary<string, AppInfo> Variants = Products.Catalog().ToDictionary(v => v.PackageId, Id);
     private readonly IInventory inventory;
     private readonly IOnlineUpdates onlineUpdates;
@@ -26,7 +27,7 @@ public sealed class ApplicationCatalog
     public List<AppInfo> Installable()
     {
         var installed = inventory.Read();
-        return Products.Catalog().Where(variant => !variant.LocalOnly && onlineUpdates.Supports(variant) &&
+        return Products.Catalog().Where(variant => !variant.LocalOnly && variant.ProductId != "jre8" && onlineUpdates.Supports(variant) &&
             !installed.Any(item => Products.Conflicts(variant, item))).ToList();
     }
 
@@ -41,7 +42,8 @@ public sealed class ApplicationCatalog
             Input.Validate(settings);
             // Return a fresh instance. The canonical variant used by validation stays private.
             var app = Products.Catalog().SingleOrDefault(v => v.PackageId == variantId);
-            Safety.Require(app != null && !app.LocalOnly, "Seleziona una variante installabile dal catalogo.");
+            Safety.Require(app != null, "Seleziona una variante installabile dal catalogo.");
+            Safety.Require(!app.LocalOnly && app.ProductId != "jre8", ManualProcedure(app));
             Safety.Require(!Excluded(settings, app) && FindPolicy(settings, app.PackageId)?.Hold != true,
                 "Il profilo attivo esclude o sospende questa applicazione.");
             RequireAbsent(app, inventory.Read());
@@ -79,7 +81,7 @@ public sealed class ApplicationCatalog
             });
             if (app.LocalOnly)
             {
-                row.Status = "Aggiornamento automatico non disponibile. Usa il programma di installazione del produttore.";
+                row.Status = ManualProcedure(app);
                 continue;
             }
             if (Excluded(settings, app) || FindPolicy(settings, app.PackageId)?.Hold == true)
@@ -100,6 +102,17 @@ public sealed class ApplicationCatalog
             {
                 target = await onlineUpdates.FindAsync(app, token).ConfigureAwait(false)
                     ?? throw new InvalidDataException("Risposta del catalogo incompleta.");
+                if (app.ProductId == "jre8")
+                {
+                    if (target.Id != app.PackageId || !Products.SupportsVersion(app.ProductId, target.Version) ||
+                        !Products.SupportsVersion(app.ProductId, app.Version))
+                        throw new InvalidDataException("La versione del catalogo non corrisponde a Oracle JRE 8.");
+                    row.Available = target.Version;
+                    row.Status = Versions.Compare(target.Version, app.Version) > 0
+                        ? "Versione più recente su WinGet. " + JavaNotice
+                        : "Solo confronto. Nessuna versione più recente di JRE 8 su WinGet.";
+                    continue;
+                }
             }
             catch (NotSupportedException ex)
             {
@@ -133,6 +146,14 @@ public sealed class ApplicationCatalog
         return rows;
     }, token);
 
+    private static string ManualProcedure(AppInfo app) => app.ProductId switch
+    {
+        "jre8" => JavaNotice,
+        "pdfcreator" => "Solo inventario. PDFCreator Free su WinGet è diverso dall’edizione server. Usa il pacchetto MSI di pdfforge per la tua licenza e verifica le code di stampa.",
+        "vmwaretools" => "Solo inventario. Aggiorna VMware Tools dalla console dell’host VMware. La rete della macchina virtuale potrebbe interrompersi.",
+        _ => "Aggiornamento automatico non disponibile. Usa il programma di installazione del produttore."
+    };
+
     private static bool Excluded(Settings settings, AppInfo app) =>
         settings.Exclusions.Contains(app.ProductId, Id) || settings.Exclusions.Contains(app.PackageId, Id);
 
@@ -143,6 +164,7 @@ public sealed class ApplicationCatalog
         Safety.Require(app != null && target != null && !app.PerUser && !app.LocalOnly &&
             !string.IsNullOrWhiteSpace(app.Key) && Input.PackageId(target.Id),
             "Selezione delle applicazioni non valida.");
+        Safety.Require(!Id.Equals(app.ProductId, "jre8"), JavaNotice);
 
         Safety.Require(Variants.TryGetValue(target.Id, out var allowed) && !allowed.LocalOnly && Id.Equals(app.PackageId, target.Id)
             && Id.Equals(app.ProductId, allowed.ProductId) && Id.Equals(app.Architecture, allowed.Architecture)

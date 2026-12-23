@@ -163,7 +163,7 @@ internal sealed class ActionGuide : Panel
         },
         Page.Applications => new[]
         {
-            new Entry("Cerca online", "Confronta le versioni installate con il catalogo WinGet e propone gli aggiornamenti compatibili."),
+            new Entry("Cerca online", "Confronta le versioni con WinGet. Per Oracle JRE 8 mostra solo la versione. Per PDFCreator e VMware Tools consulta Dettagli."),
             new Entry("Installa applicazione…", "Scegli un’applicazione da installare sul server. Il programma cerca la versione online."),
             new Entry("Aggiungi al piano", "Prepara la nuova installazione da sola. Se ci sono altre selezioni, conferma la sostituzione."),
             new Entry("Annulla", "Torna alle applicazioni senza modificare la selezione."),

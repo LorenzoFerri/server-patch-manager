@@ -109,17 +109,26 @@ public sealed class OnlineUpdates : IOnlineUpdates, IDisposable
 
     private static string Latest(AppInfo app, IReadOnlyList<string> releases) => releases[0];
 
+    private string LookupId(AppInfo app) => app.ProductId == "jre8"
+        ? OracleJre.Identifier(app, os64) : OnlineRules.Identifier(app, build, os64);
+
     public bool Supports(AppInfo variant)
     {
-        try { OnlineRules.Identifier(variant, build, os64); return true; }
+        try { LookupId(variant); return true; }
         catch (NotSupportedException) { return false; }
     }
 
     public async Task<PackageInfo> FindAsync(AppInfo app, CancellationToken token)
     {
-        var id = OnlineRules.Identifier(app, build, os64);
+        var id = LookupId(app);
         var releases = await ReleasesAsync(app, id, token).ConfigureAwait(false);
         if (releases.Count == 0) throw new NotSupportedException("Nessuna versione stabile compatibile nel catalogo.");
+        if (app.ProductId == "jre8")
+        {
+            var release = Latest(app, releases);
+            var entries = await ReadInstallersAsync(app, id, release, token).ConfigureAwait(false);
+            return OracleJre.VersionInfo(app, release, entries);
+        }
         if (app.ProductId == "winrar")
             return await WinRarReleaseAsync(app, id, releases, token).ConfigureAwait(false);
         // A lab may select a prior release only when the product is absent.
