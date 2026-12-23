@@ -1,0 +1,15 @@
+{
+  "Schema": 1,
+  "ReserveGb": 10,
+  "StartHour": 22,
+  "StartMinute": 0,
+  "WindowMinutes": 180,
+  "RestartAfterMinutes": 90,
+  "GraceMinutes": 5,
+  "Exclusions": [],
+  "Mappings": {
+    "spm.7zip.x64.exe": "7zip.install",
+    "spm.googlechrome.x64.msi": "googlechrome"
+  },
+  "Associations": {}
+}

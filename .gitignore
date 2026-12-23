@@ -1,0 +1,13 @@
+**/obj/
+**/bin/
+.vs/
+.idea/
+.vscode/
+*.user
+*.suo
+*.nupkg
+*.zip
+*.log
+*.pfx
+*.key
+artifacts/

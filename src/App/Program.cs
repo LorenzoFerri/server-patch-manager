@@ -1,0 +1,77 @@
+using System;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+using ServerPatch.Core;
+using ServerPatch.Desktop;
+using ServerPatch.Windows;
+
+namespace ServerPatch;
+
+internal static class Program
+{
+    [STAThread]
+    private static int Main(string[] args)
+    {
+        try
+        {
+            if (Environment.OSVersion.Platform != PlatformID.Win32NT || !Environment.Is64BitProcess) return 2;
+            if (args.Length > 0 && !(args.Length == 1 && args[0] == "audit") &&
+                !(args.Length == 2 && args[0] is "run" or "boot" or "restart" or "show")) return 2;
+
+            var clock = new SystemClock();
+            var store = new FileStore(StoreDirectory.OpenMachine());
+            var host = new WindowsHost();
+            var updates = new WindowsUpdates();
+            var inventory = new WindowsInventory(() => store.ReadSettings().Mappings);
+            var runner = new ChocolateyRunner();
+            var packages = new ChocolateyPackages(runner, inventory);
+            var feed = new FeedArchive(store, runner);
+            var scheduler = new WindowsScheduler(store.Root);
+            var reports = new Reports(store.Root);
+            var journal = new JobJournal(store, reports, clock);
+            var maintenance = new Maintenance(store, clock, host, new HostReadiness(), scheduler, packages,
+                updates, feed, inventory, journal);
+            if (args.Length == 2 && args[0] != "show")
+            {
+                var job = Task.Run(() => maintenance.WorkerAsync(args[0], args[1])).GetAwaiter().GetResult();
+                return job.Phase is Phase.Failed or Phase.ReviewRequired ? 1 : 0;
+            }
+
+            using var backup = new AcronisBackup(clock);
+            var logs = new SessionLogs(clock);
+            var service = new ConsoleService(store, clock, host, inventory, updates, packages, feed, backup,
+                reports, logs, logs, new ApplicationCatalog(inventory, packages, feed), maintenance, journal);
+            if (args.Length == 1)
+                return service.AuditAsync().GetAwaiter().GetResult().Phase == Phase.Completed ? 0 : 1;
+
+            string id = null;
+            if (args.Length == 2)
+            {
+                var job = store.Load(args[1]);
+                scheduler.ValidateWorker(job, "show");
+                id = job.Id;
+                if (!Safety.Active(job.Phase)) scheduler.Remove(job, false);
+            }
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            using var window = new MainWindow(service, id);
+            window.FormClosing += (_, e) =>
+            {
+                if (maintenance.Completion.IsCompleted) return;
+                e.Cancel = true;
+                MessageBox.Show(window, "Wait for immediate maintenance to finish before closing this console.",
+                    window.Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            };
+            Application.Run(window);
+            maintenance.Completion.GetAwaiter().GetResult();
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            if (args.Length == 0 && Environment.UserInteractive)
+                MessageBox.Show(ex.Message, "Server Patch Manager", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            else Console.Error.WriteLine(ex.Message);
+            return 1;
+        }
+    }
+}

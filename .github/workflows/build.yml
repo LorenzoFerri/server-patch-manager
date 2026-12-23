@@ -1,0 +1,52 @@
+name: Windows build and checks
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Build the application and test harness
+        run: dotnet build ServerPatch.sln -c Release
+      - name: Parse the inventory script with Windows PowerShell
+        shell: powershell
+        run: |
+          $errors = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile(
+            (Resolve-Path tools/LegacyAudit.ps1).Path, [ref]$null, [ref]$errors)
+          if ($errors) { throw ($errors -join [Environment]::NewLine) }
+      - name: Exercise Windows integrations in read-only mode and test six regional formats
+        shell: pwsh
+        run: |
+          foreach ($culture in 'en-US', 'it-IT', 'de-DE', 'tr-TR', 'ar-SA', 'ja-JP') {
+            $options = if ($culture -eq 'en-US') { '--windows' }
+            & .\tests\bin\Release\net462\ServerPatch.Tests.exe $culture $options
+            if ($LASTEXITCODE -ne 0) { throw "Failed checks for $culture" }
+          }
+      - uses: actions/upload-artifact@v4
+        if: matrix.os == 'windows-2022'
+        with:
+          name: ServerPatch-x64-lab
+          path: |
+            src/App/bin/Release/net462/ServerPatch.exe
+            src/App/bin/Release/net462/ServerPatch.exe.config
+            src/App/bin/Release/net462/ServerPatch.*.dll
+          if-no-files-found: error
+          retention-days: 14
