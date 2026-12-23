@@ -46,9 +46,19 @@ public sealed class FileStore : IStore
 
     string JobPath(string id) => Path.Combine(jobs, JobKey(id) + ".json");
 
-    public void Save(Job job) => StoreJson.Commit(JobPath(job.Id), output => StoreJson.Write(output, job));
+    public void Save(Job job)
+    {
+        using var access = StoreDirectory.SnapshotLock(locks, write: true);
+        StoreJson.Commit(JobPath(job.Id), output => StoreJson.Write(output, job));
+    }
 
     public Job Load(string id)
+    {
+        using var access = StoreDirectory.SnapshotLock(locks, write: false);
+        return ReadJob(id);
+    }
+
+    private Job ReadJob(string id)
     {
         var job = StoreJson.Read<Job>(JobPath(id), true);
         if (job.Id != id || !Enum.IsDefined(typeof(Phase), job.Phase) ||
@@ -60,9 +70,10 @@ public sealed class FileStore : IStore
 
     public List<Job> History()
     {
+        using var access = StoreDirectory.SnapshotLock(locks, write: false);
         StoreDirectory.VerifyDirectory(jobs);
         return Directory.EnumerateFiles(jobs, "*.json")
-            .Select(path => Load(Path.GetFileNameWithoutExtension(path)))
+            .Select(path => ReadJob(Path.GetFileNameWithoutExtension(path)))
             .OrderByDescending(job => job.UpdatedUtc)
             .ThenBy(job => job.Id, StringComparer.Ordinal)
             .ToList();
@@ -70,6 +81,7 @@ public sealed class FileStore : IStore
 
     public Settings ReadSettings()
     {
+        using var access = StoreDirectory.SnapshotLock(locks, write: false);
         Settings settings;
         try { settings = StoreJson.Read<Settings>(settingsFile, true); }
         catch (FileNotFoundException) { return new Settings(); }
@@ -80,6 +92,7 @@ public sealed class FileStore : IStore
     public void SaveSettings(Settings settings)
     {
         Input.Validate(settings);
+        using var access = StoreDirectory.SnapshotLock(locks, write: true);
         StoreJson.Commit(settingsFile, stream => StoreJson.Write(stream, settings));
     }
 

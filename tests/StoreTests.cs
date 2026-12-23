@@ -80,6 +80,25 @@ internal static class StoreTests
             }
             var secondProcess = new FileStore(store.Root);
             Check.Equal(Phase.Completed, secondProcess.History().Single().Phase, "One durable terminal snapshot");
+            // An operator can refresh History while a worker publishes progress.
+            // Every read must see a full revision, never a disappearing file.
+            if (windows)
+            {
+                using var start = new System.Threading.Barrier(3);
+                void ReadSnapshots()
+                {
+                    start.SignalAndWait();
+                    for (int i = 0; i < 40; ++i)
+                        if (secondProcess.History().Single().Id != id || secondProcess.Load(id).Phase != Phase.Completed)
+                            throw new InvalidDataException("Lost a session during publication.");
+                }
+                Parallel.Invoke(ReadSnapshots, ReadSnapshots, () =>
+                {
+                    start.SignalAndWait();
+                    for (int i = 0; i < 20; ++i) store.Save(job);
+                });
+                Console.WriteLine("Concurrent Windows session publication and history reads passed.");
+            }
             Check.Equal(0, Directory.GetFiles(Path.Combine(store.Root, "Jobs"), "*.tmp").Length,
                 "Clean up failed temporary writes");
 

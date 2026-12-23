@@ -1,5 +1,9 @@
 using System;
 using System.IO;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using System.Threading;
+using Microsoft.Win32.SafeHandles;
 using System.Security.AccessControl;
 using System.Security.Principal;
 
@@ -77,14 +81,45 @@ public static class StoreDirectory
 
     public static FileStream CreateFile(string path) => OpenExclusive(path, FileMode.CreateNew);
 
-    internal static FileStream OpenExclusive(string path, FileMode mode)
+    internal static FileStream OpenExclusive(string path, FileMode mode) => Open(path, mode, FileShare.None);
+
+    // ReplaceFileW may briefly remove the old name. Use a separate handle shared
+    // across sessions, including the SYSTEM worker, to cover enumeration and open.
+    // The kernel grants the synchronous lock on release, including process exit.
+    [DllImport("kernel32.dll", SetLastError = true, ExactSpelling = true)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    private static extern bool LockFileEx(SafeFileHandle file, uint flags, uint reserved,
+        uint lengthLow, uint lengthHigh, ref NativeOverlapped overlapped);
+
+    internal static IDisposable SnapshotLock(string directory, bool write)
+    {
+        if (!Windows) return null; // Mono's test store uses POSIX atomic rename.
+        string path = Path.Combine(directory, "snapshots.lock");
+        var handle = Open(path, FileMode.OpenOrCreate, FileShare.ReadWrite);
+        try
+        {
+            VerifyFile(path);
+            const uint exclusive = 2;
+            var position = new NativeOverlapped();
+            if (!LockFileEx(handle.SafeFileHandle, write ? exclusive : 0, 0, 1, 0, ref position))
+                throw new Win32Exception(Marshal.GetLastWin32Error());
+            return handle;
+        }
+        catch
+        {
+            handle.Dispose();
+            throw;
+        }
+    }
+
+    private static FileStream Open(string path, FileMode mode, FileShare share)
     {
         if (!Windows)
-            return new FileStream(path, mode, FileAccess.ReadWrite, FileShare.None);
+            return new FileStream(path, mode, FileAccess.ReadWrite, share);
         var acl = new FileSecurity();
         Restrict(acl, InheritanceFlags.None);
         return new FileStream(path, mode, FileSystemRights.Read | FileSystemRights.Write,
-            FileShare.None, 8192, FileOptions.None, acl);
+            share, 8192, FileOptions.None, acl);
     }
 
     static void Restrict(FileSystemSecurity acl, InheritanceFlags inheritance)
