@@ -10,9 +10,9 @@ Durante lo sviluppo di **0.3.0-preview.1** abbiamo verificato i [21 profili](../
 | 2022 | 15/21 | 8 dall’interfaccia e altri 7 su Server Core |
 | 2025 | 15/21 | 8 dall’interfaccia e altri 7 su Server Core |
 
-## Prove successive su `main`
+## Risultati cumulativi per la preview 0.3.0-preview.2
 
-Le modifiche seguenti sono in prova per **0.3.0-preview.2**. Il file della [preview pubblicata](https://github.com/LorenzoFerri/server-patch-manager/releases/tag/v0.3.0-preview.1) è invariato. I risultati sono cumulativi e riguardano solo le varianti indicate.
+Per la [preview 0.3.0-preview.2](https://github.com/LorenzoFerri/server-patch-manager/releases/tag/v0.3.0-preview.2) abbiamo aggiunto ai risultati precedenti le prove descritte qui sotto. I risultati riguardano solo le varianti indicate.
 
 | Sistema x64 | Cicli completi | Copertura |
 | --- | --- | --- |

@@ -1,8 +1,8 @@
 # Avviare Server Patch Manager
 
-Scarica [ServerPatchManager-0.3.0-preview.1.exe](https://github.com/LorenzoFerri/server-patch-manager/releases/download/v0.3.0-preview.1/ServerPatchManager-0.3.0-preview.1.exe). Il file è portabile e non ha firma digitale. Prima di provarlo su una macchina virtuale ripristinabile, confronta l’impronta SHA-256 con quella della [release pubblica](https://github.com/LorenzoFerri/server-patch-manager/releases/tag/v0.3.0-preview.1).
+Scarica [ServerPatchManager-0.3.0-preview.2.exe](https://github.com/LorenzoFerri/server-patch-manager/releases/download/v0.3.0-preview.2/ServerPatchManager-0.3.0-preview.2.exe). Il file è portabile e non ha firma digitale. Prima di provarlo su una macchina virtuale ripristinabile, confronta l’impronta SHA-256 con quella della [release pubblica](https://github.com/LorenzoFerri/server-patch-manager/releases/tag/v0.3.0-preview.2).
 
-Le correzioni successive a questa anteprima sono disponibili nelle [build di sviluppo](https://github.com/LorenzoFerri/server-patch-manager/actions/workflows/build.yml). Per provarle accedi a GitHub, scegli l’ultima esecuzione riuscita di `main`, scarica **ServerPatch-lab** ed estrai `ServerPatchManager.exe`. Consulta gli [esiti distinti per versione](application-tests.md).
+Per verificare quali installazioni e aggiornamenti sono stati provati, consulta gli [esiti per versione](application-tests.md).
 
 ## Primo avvio
 
@@ -16,11 +16,11 @@ Alla chiusura il programma rimuove la copia temporanea dell’app. Impostazioni,
 
 ## Nome e ruoli del server
 
-Nella versione di sviluppo **Server → Aggiorna dati** mostra il nome commerciale dichiarato da Windows e aggiorna due voci distinte, **Ruolo nel dominio** e **Host Hyper-V**. Il piano mostra le autorizzazioni di entrambi quando le due funzioni coesistono. Se Windows non conferma i ruoli, puoi esaminare l’anteprima ma l’autorizzazione rimane bloccata. Controlla le righe **Attenzione** nella pagina Server.
+**Server → Aggiorna dati** mostra il nome commerciale dichiarato da Windows e aggiorna due voci distinte, **Ruolo nel dominio** e **Host Hyper-V**. Il piano mostra le autorizzazioni di entrambi quando le due funzioni coesistono. Se Windows non conferma i ruoli, puoi esaminare l’anteprima ma l’autorizzazione rimane bloccata. Controlla le righe **Attenzione** nella pagina Server.
 
 ## Archivio delle applicazioni
 
-Disponibile dalla build di sviluppo **0.3.0-preview.2**. È facoltativo. La ricerca online e l’installazione diretta continuano a funzionare senza preparare un archivio.
+L’archivio è facoltativo. La ricerca online e l’installazione diretta continuano a funzionare senza preparare un archivio.
 
 1. Apri **Archivio**, filtra per nome e spunta le varianti desiderate. Controlla architettura, formato e lingua. Puoi scegliere anche un programma assente. Le spunte restano attive quando cambi filtro.
 2. Premi **Scarica selezionati**. L’applicazione cerca su WinGet, scarica dal produttore e verifica i file. Leggi l’esito di ciascuna variante. **Aggiorna archivio** ricontrolla le varianti già archiviate. I pacchetti completati restano disponibili se interrompi il download.
@@ -62,8 +62,8 @@ Nel [test su Server 2008 x86](windows-lab.md#server-2008-x86-guest) il solo SP2 
 
 Se Windows segnala che serve .NET 4 anche se è già installato, può mancare il componente condiviso di Windows che avvia il runtime. Nella VM a 32 bit la versione registrata era 394806 e mancava la funzione `CLRCreateInstance` in `mscoree.dll`. Il codice di avvio era `0x80131700`.
 
-- **Preview pubblica 0.3.0-preview.1**. Il componente è un prerequisito separato. Nel laboratorio [KB956250 di Microsoft](https://www.catalog.update.microsoft.com/ScopedViewInline.aspx?updateid=6d5bd96f-c862-4888-9edd-3514384cbd8f) ha risolto l’errore dopo un riavvio.
-- **Build di sviluppo 0.3.0-preview.2**. Su Server 2008 SP2 il programma controlla anche il file di sistema. Se necessario propone di installare KB956250 dal [pacchetto Microsoft incluso](https://www.microsoft.com/en-us/download/details.aspx?id=17718), scegliendo la variante x86 o x64. Windows può chiedere un riavvio prima di procedere con .NET 4.6.2. Riapri lo stesso file dopo ogni riavvio richiesto. Il programma non modifica automaticamente le autorità di certificazione o le impostazioni TLS.
+- **Anteprima precedente 0.3.0-preview.1**. Il componente è un prerequisito separato. Nel laboratorio [KB956250 di Microsoft](https://www.catalog.update.microsoft.com/ScopedViewInline.aspx?updateid=6d5bd96f-c862-4888-9edd-3514384cbd8f) ha risolto l’errore dopo un riavvio.
+- **Anteprima 0.3.0-preview.2**. Su Server 2008 SP2 il programma controlla anche il file di sistema. Se necessario propone di installare KB956250 dal [pacchetto Microsoft incluso](https://www.microsoft.com/en-us/download/details.aspx?id=17718), scegliendo la variante x86 o x64. Windows può chiedere un riavvio prima di procedere con .NET 4.6.2. Riapri lo stesso file dopo ogni riavvio richiesto. Il programma non modifica automaticamente le autorità di certificazione o le impostazioni TLS.
 
 ## Se mancano aggiornamenti
 

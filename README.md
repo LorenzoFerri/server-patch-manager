@@ -1,8 +1,8 @@
 # Server Patch Manager
 
-[**Scarica l’EXE per Windows**](https://github.com/LorenzoFerri/server-patch-manager/releases/download/v0.3.0-preview.1/ServerPatchManager-0.3.0-preview.1.exe) · [Guida italiana](docs/setup.md) · [Esiti per applicazione](docs/application-tests.md)
+[**Scarica l’EXE per Windows**](https://github.com/LorenzoFerri/server-patch-manager/releases/download/v0.3.0-preview.2/ServerPatchManager-0.3.0-preview.2.exe) · [Guida italiana](docs/setup.md) · [Esiti per applicazione](docs/application-tests.md)
 
-**Anteprima pubblica 0.3.0-preview.1.** Scarica il file direttamente, senza account GitHub. La [pagina della release](https://github.com/LorenzoFerri/server-patch-manager/releases/tag/v0.3.0-preview.1) contiene le note e l’impronta SHA-256. Le modifiche successive su `main` sono in prova per la versione 0.3.0-preview.2.
+**Anteprima pubblica 0.3.0-preview.2.** Scarica il file direttamente, senza account GitHub. La [pagina della release](https://github.com/LorenzoFerri/server-patch-manager/releases/tag/v0.3.0-preview.2) contiene le note e l’impronta SHA-256.
 
 **Un solo eseguibile sul server.** Per Windows il programma usa Windows Update o WSUS. Per le applicazioni consulta il [catalogo WinGet](https://github.com/microsoft/winget-pkgs) via Internet, scarica i file dalle origini autorizzate e ne verifica l’impronta SHA-256. Non usa Chocolatey. Non serve installare WinGet né preparare pacchetti su un altro PC.
 
@@ -14,21 +14,21 @@ La versione di prova è priva di firma digitale. Usala prima in una macchina vir
 
 Per una nuova installazione scegli **Applicazioni → Installa applicazione…**, seleziona la variante e premi **Aggiungi al piano**. Controlla la versione prima di autorizzare l’intervento.
 
-### Novità su `main` per la preview 0.3.0-preview.2
+### Novità della preview 0.3.0-preview.2
 
 La pagina **Server** mostra il nome commerciale di Windows. Il ruolo nel dominio e la funzione di host Hyper-V sono verificati separatamente. Un controller di dominio può anche ospitare macchine virtuali. Il piano mostra le autorizzazioni pertinenti al server rilevato.
 
 In **Archivio** puoi scaricare gli installer senza avviarli, aggiornare la raccolta e trasferire i pacchetti tramite uno ZIP. Sullo stesso server bastano **Scarica selezionati** e **Cerca in archivio**. La [guida all’archivio](docs/setup.md#archivio-delle-applicazioni) spiega come verificare e importare lo ZIP su un altro server. Il percorso online resta disponibile direttamente nello stesso EXE.
 
-**Copertura parziale.** Durante lo sviluppo della preview pubblica, su Server 2022 e 2025 hanno completato installazione e aggiornamento 8 profili dall’interfaccia e altri 7 dai componenti del programma. Le prove successive su `main` hanno confermato anche PuTTY e WinRAR italiano su entrambi i desktop. Gli [esiti per applicazione](docs/application-tests.md) distinguono le due versioni e i casi ancora aperti.
+**Copertura parziale.** Su Server 2022 e 2025 abbiamo verificato installazione e aggiornamento per 17 dei 21 profili. Dieci hanno completato il ciclo dall’interfaccia, inclusi PuTTY e WinRAR italiano, e altri sette tramite i componenti su Server Core. Gli [esiti per applicazione](docs/application-tests.md) distinguono le due anteprime e i casi ancora aperti.
 
-**Windows Server 2008 SP2 a 32 bit.** Nella [prova reale](docs/windows-lab.md#server-2008-x86-guest) con i [prerequisiti indicati](docs/setup.md#requisiti-del-server), la build di sviluppo ha installato 7-Zip x86 26.05 e l’ha aggiornato alla 26.06 da archivio senza rete. La ricerca diretta su GitHub resta bloccata dalla negoziazione TLS. La preview pubblica richiede KB956250 separatamente se manca il componente condiviso di .NET. La build di sviluppo lo include.
+**Windows Server 2008 SP2 a 32 bit.** Nella [VM di prova](docs/windows-lab.md#server-2008-x86-guest) con i [prerequisiti indicati](docs/setup.md#requisiti-del-server), il programma ha riconosciuto il controller di dominio. In una prova senza rete ha installato 7-Zip x86 26.05 e l’ha aggiornato alla 26.06 da archivio. La connessione TLS a GitHub è fallita su questo sistema, quindi abbiamo scaricato i pacchetti su un sistema connesso. La preview.2 include KB956250 per i server privi del componente condiviso di .NET.
 
 ![Schermata Server in italiano con dati di prova](docs/server.png)
 
 ## What the executable does
 
-Server Patch Manager is a Windows Forms desktop application for local maintenance. The portable launcher requests elevation, runs the application from a protected temporary directory and removes that copy on exit. If required, it offers to install the bundled Microsoft .NET Framework 4.6.2 redistributable. On Server 2008 SP2 the development launcher also checks the native .NET loader. If necessary it offers the matching KB956250 component from the bundled Microsoft .NET 4 redistributable. It extracts only to protected storage and runs the update through Windows Update Standalone Installer. It never installs the older .NET runtime. Prerequisites remain installed and may require a manual restart. Settings, reports, session history and scheduled workers use `%ProgramData%\ServerPatchManager`.
+Server Patch Manager is a Windows Forms desktop application for local maintenance. The portable launcher requests elevation, runs the application from a protected temporary directory and removes that copy on exit. If required, it offers to install the bundled Microsoft .NET Framework 4.6.2 redistributable. On Server 2008 SP2 the launcher also checks the native .NET loader. If necessary it offers the matching KB956250 component from the bundled Microsoft .NET 4 redistributable. It extracts only to protected storage and runs the update through Windows Update Standalone Installer. It never installs the older .NET runtime. Prerequisites remain installed and may require a manual restart. Settings, reports, session history and scheduled workers use `%ProgramData%\ServerPatchManager`.
 
 - **Windows Update** uses Windows Update Agent with the server’s configured source, including WSUS. It covers applicable operating system, Defender and approved SQL Server updates.
 - **Applicazioni → Cerca online** reads the [WinGet community catalog](https://github.com/microsoft/winget-pkgs) directly from the server. It downloads installers from [approved locations](src/Windows/OnlineRules.cs) only after authorization. The server needs HTTPS access to GitHub and the selected download sites.
@@ -77,4 +77,4 @@ dotnet build ServerPatch.sln -c Release
 
 On Linux with Mono reference assemblies in `/usr/lib/mono/4.6.2-api`, build the solution and run `mono tests/bin/Release/net462/ServerPatch.Tests.exe it-IT` for offline checks. The application itself runs on Windows.
 
-Set [the project version](Directory.Build.props), update [release notes](.github/release-notes.md) and push a matching tag such as `v0.3.0-preview.1`. After the build and desktop checks pass on both Windows versions, [GitHub Actions](.github/workflows/build.yml) publishes the tested executable and `SHA256SUMS`. Versions with a suffix are marked as prereleases. Branch pushes and pull requests run the checks without publishing.
+Set [the project version](Directory.Build.props), update [release notes](.github/release-notes.md) and push a matching tag such as `v0.3.0-preview.2`. After the build and desktop checks pass on both Windows versions, [GitHub Actions](.github/workflows/build.yml) publishes the tested executable and `SHA256SUMS`. Versions with a suffix are marked as prereleases. Branch pushes and pull requests run the checks without publishing.
