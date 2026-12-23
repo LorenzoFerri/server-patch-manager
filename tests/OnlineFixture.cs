@@ -69,7 +69,7 @@ internal static class OnlineFixture
         }
     }
 
-    public static void Run(string variant, bool desktop)
+    public static void Run(string variant, bool desktop, bool currentOnly)
     {
         AssertDisposable(desktop);
         AppSession.ConfigureTransport();
@@ -77,7 +77,8 @@ internal static class OnlineFixture
         var store = new FileStore(StoreDirectory.OpenMachine());
         Check.True(!store.History().Any(), "The machine already has maintenance history.");
         var inventory = new WindowsInventory();
-        using var online = new OnlineUpdates(inventory, store.Root, SelectRelease);
+        using var online = currentOnly ? new OnlineUpdates(inventory, store.Root) :
+            new OnlineUpdates(inventory, store.Root, SelectRelease);
         using var session = new AppSession(store, inventory, online);
         var service = session.Service;
         ApplicationCatalog.RequireAbsent(item, inventory.Read());
@@ -106,20 +107,28 @@ internal static class OnlineFixture
             {
                 // Server Core has no desktop and cannot authorize desktop maintenance.
                 // Exercise the real discovery and install components independently.
-                CheckContainerAsync(service, inventory, online, variant).GetAwaiter().GetResult();
+                CheckContainerAsync(service, inventory, online, variant, currentOnly).GetAwaiter().GetResult();
             }
             var verified = inventory.Read().Single(a => a.PackageId == variant && !a.PerUser);
-            Console.WriteLine($"PASS Online {variant} · installed and upgraded to {verified.Version}");
+            string result = currentOnly ? "installed current version" : "installed and upgraded to";
+            Console.WriteLine($"PASS Online {variant} · {result} {verified.Version}");
         }
     }
 
-    private static async Task CheckContainerAsync(IConsoleService service, IInventory inventory, IOnlineUpdates online, string variant)
+    private static async Task CheckContainerAsync(IConsoleService service, IInventory inventory, IOnlineUpdates online, string variant, bool currentOnly)
     {
         var first = await service.FindInstallAsync(variant, CancellationToken.None);
         Check.True(first.IsInstall && first.Target.Id == variant, "Expected the selected new installation.");
+        if (currentOnly) Console.WriteLine($"WinGet {variant} · current version {first.Target.Version}");
         await Apply(first);
         var rows = await service.AppsAsync(null, CancellationToken.None);
         var row = rows.Single(r => r.App.PackageId == variant);
+        if (currentOnly)
+        {
+            Check.True(!row.LookupFailed && row.Offer == null && Versions.Same(row.App.Version, first.Target.Version) &&
+                Versions.Same(row.Available, first.Target.Version), "The installed version was not confirmed by a new lookup. " + row.Status);
+            return;
+        }
         var upgrade = row.Offer;
         Check.True(upgrade != null && !upgrade.IsInstall && upgrade.Target.Id == variant &&
             Versions.Same(row.App.Version, first.Target.Version) &&

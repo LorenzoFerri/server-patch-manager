@@ -36,7 +36,10 @@ jobs:
             $sheet += "| $variant | $state |"
             if ($state -eq 'Ready') { $cases += $variant }
           }
-          $sheet | Out-File -Encoding utf8 -Append $env:GITHUB_STEP_SUMMARY
+          $coverage = "Selected $($cases.Count) of $($items.Count) profiles for installation and upgrade. See each desktop job for its result."
+          Write-Host $coverage
+          if ($cases.Count -lt 8) { Write-Host "::warning::Fewer than the eight previously exercised profiles are available on this image." }
+          @($coverage, '') + $sheet | Out-File -Encoding utf8 -Append $env:GITHUB_STEP_SUMMARY
           if (!$cases.Count) { throw 'No clean desktop cases available.' }
           "cases=$(ConvertTo-Json -InputObject $cases -Compress)" >> $env:GITHUB_OUTPUT
       - uses: actions/upload-artifact@v7.0.2

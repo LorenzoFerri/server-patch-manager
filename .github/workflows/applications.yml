@@ -8,6 +8,12 @@ on:
         options: ['current', 'legacy']
         default: current
         required: true
+      scenario:
+        type: choice
+        description: Install the previous release and upgrade it, or verify a fresh install only
+        options: ['upgrade', 'current']
+        default: upgrade
+        required: true
       variants:
         description: Comma-separated IDs from ApplicationMatrix.txt. Leave blank for the full list.
         type: string
@@ -34,6 +40,7 @@ jobs:
         env:
           SPM_RUNNER: ${{ runner.environment }}
           SERVER: ${{ matrix.server }}
+          SCENARIO: ${{ inputs.scenario }}
           VARIANTS: ${{ inputs.variants }}
         shell: pwsh
         run: |
@@ -45,4 +52,4 @@ jobs:
             }
             $cases = $selected
           }
-          & .\tests\OnlineFixture.ps1 -Variants $cases -Server $env:SERVER
+          & .\tests\OnlineFixture.ps1 -Variants $cases -Server $env:SERVER -Scenario $env:SCENARIO

@@ -41,9 +41,9 @@ internal static class Program
             OnlineFixture.Candidates(args[1]);
             return 0;
         }
-        if (args.Length == 2 && args[0] is "--online-fixture" or "--desktop-install")
+        if (args.Length == 2 && args[0] is "--online-fixture" or "--online-current" or "--desktop-install")
         {
-            try { OnlineFixture.Run(args[1], args[0] == "--desktop-install"); return 0; }
+            try { OnlineFixture.Run(args[1], args[0] == "--desktop-install", args[0] == "--online-current"); return 0; }
             catch (Exception error) { Console.Error.WriteLine(error); return 1; }
         }
         if (args.Length > 0)
