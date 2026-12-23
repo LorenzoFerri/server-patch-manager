@@ -64,7 +64,8 @@ internal static class DesktopRun
                 var dialog = Application.OpenForms.Cast<Form>().FirstOrDefault(f => f.Modal);
                 if (dialog == null)
                 {
-                    failure = new InvalidOperationException("An unexpected native error dialog interrupted the UI flow.");
+                    var status = progress.Parent.Controls.OfType<Label>().Single().Text;
+                    failure = new InvalidOperationException("Unexpected dialog during WinForms automation. " + status);
                     const uint close = 0x0010;
                     var handle = GetActiveWindow();
                     if (handle == IntPtr.Zero || !PostMessage(handle, close, IntPtr.Zero, IntPtr.Zero))
@@ -112,12 +113,19 @@ internal static class DesktopRun
 
         async Task Submit(string from, string to, bool advanced)
         {
+            var server = await service.InspectAsync();
+            Console.WriteLine($"Host build {server.Build}, Hyper-V {server.HyperV}, VMs {server.Guests.Count}, available GiB {server.FreeBytes >> 30}, restart pending {server.PendingRestart}, forced restart {server.ForcedRestart}, busy {server.Busy}.");
             var previous = (await service.HistoryAsync()).Select(job => job.Id).ToList();
             Check.True(Visible<Label>(form).Any(l => l.Text == "Selezione    Windows Update 0    /    Applicazioni 1"),
                 "Expected exactly one selected application and no Windows updates.");
             var checks = Visible<CheckBox>(form).ToList();
             Check.True(!checks.Any(c => c.Checked), "Consent was carried over from another action.");
             checks.Single(c => c.Text == "Ho verificato il backup e la possibilità di ripristinare il server.").Checked = true;
+            if (server.HyperV)
+            {
+                Check.True(server.Guests.Count == 0, "This lab requires an empty runner.");
+                checks.Single(c => c.Text == "Autorizzo l’intervento su questo host Hyper-V.").Checked = true;
+            }
             if (advanced)
                 checks.Single(c => c.Text == "Approvo le modifiche avanzate alle applicazioni selezionate.").Checked = true;
             expectedLine = variantId + "    " + (from == "" ? "Versione " : from + " → ") + to;
@@ -127,7 +135,9 @@ internal static class DesktopRun
             Check.True(accepted, "The UI did not request explicit authorization.");
             await completed();
             var saved = (await service.HistoryAsync()).Single(job => !previous.Contains(job.Id));
-            Console.WriteLine($"Session  {variantId} {to}  {saved.Phase}");
+            Console.WriteLine($"Session  {variantId} {to}  {saved.Phase}  {saved.Status}");
+            foreach (var result in saved.Results) Console.WriteLine($"Result {result.Code} {result.Message}");
+            foreach (var warning in saved.Warnings) Console.WriteLine($"Warning {warning}");
             Check.True(saved.Phase == Phase.Completed && saved.Checked && !saved.NeedsReview &&
                 !saved.Deferred && !saved.RestartNeeded && saved.RestartUtc == 0 && saved.Updates.Count == 0 &&
                 saved.BackupConfirmed && saved.AdvancedApproved == advanced, "Session did not finish as authorized.");
