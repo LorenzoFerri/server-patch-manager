@@ -1,6 +1,8 @@
 # Avviare Server Patch Manager
 
-Apri [Windows build and checks](https://github.com/LorenzoFerri/server-patch-manager/actions/workflows/build.yml) con il tuo account GitHub e scegli l’ultima esecuzione riuscita di `main`. In **Artifacts** scarica **ServerPatch-lab** ed estrai `ServerPatchManager.exe`. Il file è portabile e non ha firma digitale. Provalo prima su una macchina virtuale ripristinabile. Il funzionamento su Windows Server 2008 SP2 a 32 bit è ancora da verificare.
+Scarica [ServerPatchManager-0.3.0-preview.1.exe](https://github.com/LorenzoFerri/server-patch-manager/releases/download/v0.3.0-preview.1/ServerPatchManager-0.3.0-preview.1.exe). Il file è portabile e non ha firma digitale. Prima di provarlo su una macchina virtuale ripristinabile, confronta l’impronta SHA-256 con quella della [release pubblica](https://github.com/LorenzoFerri/server-patch-manager/releases/tag/v0.3.0-preview.1).
+
+Le correzioni successive a questa anteprima sono disponibili nelle [build di sviluppo](https://github.com/LorenzoFerri/server-patch-manager/actions/workflows/build.yml). Per provarle accedi a GitHub, scegli l’ultima esecuzione riuscita di `main`, scarica **ServerPatch-lab** ed estrai `ServerPatchManager.exe`. Consulta gli [esiti distinti per versione](application-tests.md).
 
 ## Primo avvio
 

@@ -1,8 +1,8 @@
 # Server Patch Manager
 
-[**Build di prova per Windows**](https://github.com/LorenzoFerri/server-patch-manager/actions/workflows/build.yml) · [Guida italiana](docs/setup.md) · [Esiti per applicazione](docs/application-tests.md)
+[**Scarica l’EXE per Windows**](https://github.com/LorenzoFerri/server-patch-manager/releases/download/v0.3.0-preview.1/ServerPatchManager-0.3.0-preview.1.exe) · [Guida italiana](docs/setup.md) · [Esiti per applicazione](docs/application-tests.md)
 
-**Anteprima 0.3.0-preview.1.** In GitHub Actions apri l’ultima esecuzione riuscita di **Windows build and checks** su `main` e scarica **ServerPatch-lab**. Accedi a GitHub per scaricare lo ZIP ed estrai `ServerPatchManager.exe`. Le release 0.1 e 0.2 seguono la procedura precedente.
+**Anteprima pubblica 0.3.0-preview.1.** Scarica il file direttamente, senza account GitHub. La [pagina della release](https://github.com/LorenzoFerri/server-patch-manager/releases/tag/v0.3.0-preview.1) contiene le note e l’impronta SHA-256. Le modifiche successive su `main` sono in prova per la versione 0.3.0-preview.2.
 
 **Un solo eseguibile sul server.** Per Windows il programma usa Windows Update o WSUS. Per le applicazioni consulta il [catalogo WinGet](https://github.com/microsoft/winget-pkgs) via Internet, scarica i file dalle origini autorizzate e ne verifica l’impronta SHA-256. Non usa Chocolatey. Non serve installare WinGet né preparare pacchetti su un altro PC.
 
@@ -14,7 +14,7 @@ La versione di prova è priva di firma digitale. Usala prima in una macchina vir
 
 Per una nuova installazione scegli **Applicazioni → Installa applicazione…**, seleziona la variante e premi **Aggiungi al piano**. Controlla la versione prima di autorizzare l’intervento.
 
-**Copertura parziale.** Su Server 2022 e 2025 hanno completato installazione e aggiornamento 8 profili dall’interfaccia e altri 7 dai componenti del programma. Le prove su Server Core 2016 e 2019 hanno confermato rispettivamente 10 e 9 profili su 21. Mancano prove su sistemi reali dal 2008 al 2012 R2. Consulta gli [esiti per applicazione](docs/application-tests.md).
+**Copertura parziale.** Durante lo sviluppo della preview pubblica, su Server 2022 e 2025 hanno completato installazione e aggiornamento 8 profili dall’interfaccia e altri 7 dai componenti del programma. Le prove successive su `main` hanno confermato anche PuTTY e WinRAR italiano su entrambi i desktop. Gli [esiti per applicazione](docs/application-tests.md) distinguono le due versioni e i casi ancora aperti.
 
 ![Schermata Server in italiano con dati di prova](docs/server.png)
 
