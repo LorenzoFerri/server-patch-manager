@@ -11,6 +11,15 @@ internal sealed class Inventory
 {
     private readonly MainWindow window;
     private readonly ItemTable<UpdateEvent> events = new("Cronologia di Windows Update");
+    private readonly Control inventory, installer, policies;
+    private readonly ComboBox variants = new()
+    {
+        AccessibleName = "Applicazione da installare", Width = 475, DropDownStyle = ComboBoxStyle.DropDownList,
+        DisplayMember = nameof(AppInfo.Name), ValueMember = nameof(AppInfo.PackageId), FormattingEnabled = true
+    };
+    private readonly Label instruction = Ui.Caption("");
+    private readonly CheckBox replace = Ui.Check("Sostituisci le selezioni di Windows e applicazioni con questa installazione.");
+    private readonly Button add;
     private string windowsResult, appsResult;
     private bool windowsFailed, appsFailed;
     public string ScanSummary => string.Join(Environment.NewLine,
@@ -35,19 +44,35 @@ internal sealed class Inventory
             Ui.Button("Deseleziona tutto", Patches.UncheckAll), Ui.Button("Dettagli e condizioni", PatchDetail),
             Ui.Button("Rivedi piano", () => window.ShowPage(Page.Plan))));
 
-        Apps.Column("Applicazione", 185, r => r.App.Name).Column("Installata", 94, r => r.App.Version, version: true)
+        Apps.Column("Applicazione", 185, r => r.App.Name)
+            .Column("Installata", 94, r => r.Offer?.IsInstall == true ? "Assente" : r.App.Version, version: true)
             .Column("Disponibile", 108, r => r.Available, version: true).Column("Arch.", 65, r => Architecture(r.App))
             .Column("Stato", 190, r => r.Status).Column("Produttore", 125, r => r.App.Publisher)
             .Column("Confermata", 112, r => r.Good, version: true);
         Apps.Activated += AppDetail;
-        Applications = Ui.Layout(Apps, Ui.Row(
+        policies = Ui.Row(window.Command("Conferma versione", () => Rule(RuleAction.Confirm)),
+            window.Command("Sospendi versione", () => Rule(RuleAction.Suspend)),
+            window.Command("Riprendi aggiornamenti", () => Rule(RuleAction.Resume)));
+        inventory = Ui.Layout(Apps, Ui.Row(
             window.Command("Cerca online", () => Discover(), true, true),
+            window.Command("Installa applicazione…", ChooseApplication),
             Ui.Button("Seleziona standard visibili", () => Apps.CheckVisible(Standard)),
             Ui.Button("Deseleziona tutto", Apps.UncheckAll), Ui.Button("Dettagli", AppDetail),
-            Ui.Button("Rivedi piano", () => window.ShowPage(Page.Plan))),
-            Ui.Row(window.Command("Conferma versione", () => Rule(RuleAction.Confirm)),
-                window.Command("Sospendi versione", () => Rule(RuleAction.Suspend)),
-                window.Command("Riprendi aggiornamenti", () => Rule(RuleAction.Resume))));
+            Ui.Button("Rivedi piano", () => window.ShowPage(Page.Plan))), policies);
+        variants.Format += (_, e) =>
+        {
+            if (e.ListItem is AppInfo app)
+                e.Value = string.Join("  ·  ", new[] { app.Name, app.Architecture, app.Installer.ToUpperInvariant(),
+                    app.Locale, app.Publisher }.Where(s => !string.IsNullOrWhiteSpace(s)));
+        };
+        add = window.Command("Aggiungi al piano", AddInstall, true, true);
+        replace.CheckedChanged += (_, _) => add.Enabled = replace.Checked;
+        installer = Ui.Stack(Ui.Heading("Nuova installazione"), instruction, variants, replace,
+            Ui.Row(add, Ui.Button("Annulla", CloseInstaller)));
+        installer.Visible = false;
+        Applications = new Panel { Dock = DockStyle.Fill };
+        Applications.Controls.AddRange(new[] { inventory, installer });
+        Applications.VisibleChanged += (_, _) => { if (!Applications.Visible) CloseInstaller(); };
 
         events.Column("Ora locale", 145, e => Summary.When(e.Utc)).Column("Aggiornamento", 285, e => e.Title)
             .Column("Operazione", 132, e => DisplayText.Operation(e.Operation)).Column("Esito", 125, e => DisplayText.Result(e.Result))
@@ -74,10 +99,54 @@ internal sealed class Inventory
 
     public void Clear()
     {
+        CloseInstaller();
+        policies.Visible = true;
         windowsResult = appsResult = null;
         windowsFailed = appsFailed = false;
         Apps.LoadRows(Array.Empty<AppRow>());
         Patches.LoadRows(Array.Empty<Patch>());
+    }
+
+    private void CloseInstaller()
+    {
+        installer.Visible = false;
+        inventory.Visible = true;
+    }
+
+    private async Task ChooseApplication()
+    {
+        var choices = await window.Service.InstallableAsync();
+        variants.DataSource = choices;
+        variants.Enabled = choices.Count > 0;
+        if (choices.Count > 0) variants.SelectedIndex = 0;
+        instruction.Text = choices.Count == 0 ? "Nessuna applicazione disponibile per questo server."
+            : "Scegli una variante. Verifica la versione e autorizza l’installazione nel piano.";
+        replace.Checked = false;
+        bool conflict = Apps.Selected.Count > 0 || Patches.Selected.Count > 0;
+        replace.Visible = choices.Count > 0 && conflict;
+        add.Enabled = choices.Count > 0 && !conflict;
+        inventory.Visible = false;
+        installer.Visible = true;
+    }
+
+    private async Task AddInstall()
+    {
+        if (variants.SelectedItem is not AppInfo variant) return;
+        var change = await window.Service.FindInstallAsync(variant.PackageId, window.Token);
+        window.Token.ThrowIfCancellationRequested();
+        if (!change.IsInstall || change.Before.PackageId != variant.PackageId || change.Target.Id != variant.PackageId)
+            throw new InvalidOperationException("La proposta ricevuta non corrisponde all’applicazione scelta.");
+
+        // Only replace an existing selection after the user agreed and lookup succeeded.
+        Clear();
+        Apps.ClearFilter();
+        Patches.ClearFilter();
+        policies.Visible = false;
+        appsResult = $"Nuova installazione    {change.Before.Name}    {change.Target.Version}    {change.Before.Architecture}";
+        Apps.LoadRows(new[] { new AppRow { App = change.Before, Available = change.Target.Version,
+            Status = "Nuova installazione", Offer = change } });
+        Apps.CheckVisible(_ => true);
+        window.ShowPage(Page.Plan);
     }
 
     private static bool Standard(AppRow row) => !row.App.Advanced && !row.App.LocalOnly;
@@ -118,6 +187,7 @@ internal sealed class Inventory
 
     private async Task Discover(bool combined = false)
     {
+        policies.Visible = true;
         appsResult = null;
         appsFailed = false;
         Apps.LoadRows(Array.Empty<AppRow>());
@@ -139,7 +209,10 @@ internal sealed class Inventory
 
     private async Task Rule(RuleAction action)
     {
-        var app = Apps.RequireRow().App;
+        var row = Apps.RequireRow();
+        if (row.Offer?.IsInstall == true)
+            throw new InvalidOperationException("Le regole sulle versioni si applicano solo ad applicazioni già installate.");
+        var app = row.App;
         var label = Italian.RuleActionName(action);
         var message = action switch
         {
@@ -178,7 +251,7 @@ internal sealed class Inventory
         Field("Formato", a.Installer.ToUpperInvariant());
         Field("Prodotto", a.ProductId);
         Field("Pacchetto", a.PackageId);
-        if (a.ProductId != "") Field("Aggiornamento avanzato", DisplayText.YesNo(a.Advanced));
+        if (a.ProductId != "") Field("Modifica avanzata", DisplayText.YesNo(a.Advanced));
         if (row.Offer != null) details.Add("\n" + Summary.Change(row.Offer));
         Dialogs.Review(window, a.Name, string.Join("\n", details));
     }

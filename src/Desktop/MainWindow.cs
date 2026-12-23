@@ -24,7 +24,8 @@ public sealed class MainWindow : Form
     private readonly Label hint = Ui.Caption("");
     private readonly Label status = new() { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft,
         AutoEllipsis = true, Padding = new Padding(12, 0, 6, 0), UseMnemonic = false };
-    private readonly ProgressBar progress = new() { Dock = DockStyle.Right, Width = 150, Visible = false };
+    private readonly ProgressBar progress = new() { AccessibleName = "Avanzamento operazione",
+        Dock = DockStyle.Right, Width = 150, Visible = false };
     private readonly Button stop;
     private readonly Overview overview;
     private readonly MaintenancePlan plan;
@@ -64,7 +65,7 @@ public sealed class MainWindow : Form
         overview = new Overview(this);
         Add(Page.Server, "Server", "Cerca gli aggiornamenti di Windows e delle applicazioni, poi verifica la selezione.", overview.Content);
         Add(Page.Windows, "Windows Update", "Scegli le patch disponibili dalla sorgente configurata sul server.", Selection.Windows);
-        Add(Page.Applications, "Applicazioni", "Cerca gli aggiornamenti online. In Dettagli trovi l’origine dei file e le impronte SHA-256.", Selection.Applications);
+        Add(Page.Applications, "Applicazioni", "Cerca aggiornamenti o prepara una nuova installazione. In Dettagli trovi origine e SHA-256.", Selection.Applications);
         Add(Page.Plan, "Piano di intervento", "Modifica le scelte in Windows Update e Applicazioni. I filtri conservano le spunte.", plan.Content);
         Add(Page.History, "Sessioni", "Seleziona un intervento per controllarne l’avanzamento, l’esito e i rapporti.", Sessions.History);
         Add(Page.Logs, "Registri", "Consulta il registro della sessione o le operazioni di manutenzione di Windows.", Sessions.Logs);

@@ -15,6 +15,8 @@ internal sealed class Scenario : IConsoleService, IDisposable
     public bool Subscribed => changed != null;
     public int WindowsChecks { get; private set; }
     public int OnlineChecks { get; private set; }
+    public string RequestedVariant { get; private set; }
+    public bool CancelInstall { get; set; }
     public bool WindowsUnavailable { get; set; }
     public bool AppsUnavailable { get; set; }
     public bool PartialLookup { get; set; }
@@ -73,6 +75,24 @@ internal sealed class Scenario : IConsoleService, IDisposable
             new() { Title = "Driver escluso", Allowed = false },
             new() { Title = "Aggiornamento esclusivo", Allowed = true, Exclusive = true }
         });
+    }
+
+    public Task<List<AppInfo>> InstallableAsync() => Task.FromResult(new List<AppInfo>
+    {
+        new() { Name = "Esempio", PackageId = "example.x86", Architecture = "x86", Installer = "msi" },
+        new() { Name = "Esempio", PackageId = "example.x64", Architecture = "x64", Installer = "msi" }
+    });
+
+    public async Task<AppChange> FindInstallAsync(string variantId, CancellationToken token)
+    {
+        RequestedVariant = variantId;
+        if (CancelInstall) throw new OperationCanceledException();
+        var variant = (await InstallableAsync()).Find(a => a.PackageId == variantId);
+        return new AppChange
+        {
+            IsInstall = true, Before = variant,
+            Target = new PackageInfo { Id = variantId, Version = "8.2", Hash = new string('b', 64) }
+        };
     }
 
     public Task<List<AppRow>> AppsAsync(IProgress<ProgressEvent> progress, CancellationToken token)

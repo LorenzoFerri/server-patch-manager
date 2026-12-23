@@ -19,6 +19,8 @@ public interface IConsoleService
 {
     Task<HostSnapshot> InspectAsync();
     Task<BackupReport> CheckBackupAsync(BackupRequest request, CancellationToken token);
+    Task<List<AppInfo>> InstallableAsync();
+    Task<AppChange> FindInstallAsync(string variantId, CancellationToken token);
     Task<List<AppRow>> AppsAsync(IProgress<ProgressEvent> progress, CancellationToken token);
     Task<List<Patch>> ScanAsync();
     Task<List<UpdateEvent>> UpdateHistoryAsync();

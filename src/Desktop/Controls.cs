@@ -38,6 +38,7 @@ internal static class Ui
         b.FlatAppearance.BorderColor = primary ? Accent : Color.FromArgb(184, 200, 206);
         if (primary)
         {
+            b.EnabledChanged += (_, _) => b.BackColor = b.Enabled ? Accent : Canvas;
             b.FlatAppearance.MouseOverBackColor = Color.FromArgb(0, 83, 79);
             b.FlatAppearance.MouseDownBackColor = Color.FromArgb(0, 65, 61);
         }

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text.RegularExpressions;
 using ServerPatch.Core;
 
 namespace ServerPatch.Windows;
@@ -88,6 +89,23 @@ internal static class OnlineRules
         if (path.StartsWith(rule.Origin, StringComparison.Ordinal) ||
             app.ProductId == "7zip" && (path.StartsWith("https://www.7-zip.org/a/", StringComparison.Ordinal) ||
             path.StartsWith("https://7-zip.org/a/", StringComparison.Ordinal))) return true;
+        // Earlier manifests use these publisher paths. Only the matching product's
+        // machine installer can be selected, never another asset on the same host.
+        if (app.ProductId == "reader-x64" && app.Architecture == "x64" && app.Installer == "exe" &&
+            uri.Host == "ardownload2.adobe.com" && uri.Query == "")
+            return Regex.IsMatch(uri.AbsolutePath,
+                @"\A/pub/adobe/acrobat/win/AcrobatDC/([0-9]{10})/AcroRdrDCx64\1_MUI\.exe\z");
+        if (app.ProductId == "powershell7" && app.Architecture is "x86" or "x64" && app.Installer == "msi")
+        {
+            if (uri.Host == "github.com" && uri.Query == "")
+                return Regex.IsMatch(uri.AbsolutePath,
+                    @"\A/PowerShell/PowerShell/releases/download/v(7\.6\.[0-9]+)/PowerShell-\1-win-" +
+                    app.Architecture + @"\.msi\z");
+            // GitHub scopes signed asset redirects by the PowerShell/PowerShell repository ID.
+            return redirect && path.StartsWith(
+                "https://release-assets.githubusercontent.com/github-production-release-asset/49609581/",
+                StringComparison.Ordinal);
+        }
         if (!redirect) return false;
         var host = uri.Host;
         if (rule.Origin.StartsWith("https://github.com/", StringComparison.Ordinal))

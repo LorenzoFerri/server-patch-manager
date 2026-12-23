@@ -19,6 +19,10 @@ public sealed class SoftwareLibrary
         this.journal = journal;
     }
 
+    public Task<List<AppInfo>> InstallableAsync() => Task.Run(catalog.Installable);
+    public Task<AppChange> FindInstallAsync(string variantId, CancellationToken token) =>
+        Task.Run(() => catalog.FindInstallAsync(store.ReadSettings(), variantId, token), token);
+
     public Task<List<AppRow>> AppsAsync(IProgress<ProgressEvent> progress, CancellationToken token) =>
         Task.Run(() => catalog.DiscoverAsync(store.ReadSettings(), progress, token), token);
 

@@ -89,19 +89,13 @@ jobs:
           Copy-Item .\artifacts\ServerPatchManager.exe, .\tests\FreshSetup.ps1, .\tests\Portable.ps1 $payload.FullName
           docker run --rm --network none --env SPM_DISPOSABLE_OFFLINE=1 --volume "$($payload.FullName):C:\Payload:ro" mcr.microsoft.com/windows/servercore:ltsc2022 powershell.exe -NoProfile -NonInteractive -File C:\Payload\FreshSetup.ps1
           if ($LASTEXITCODE -ne 0) { throw 'Disconnected startup failed.' }
-      - name: Upgrade both x86 EXE and x64 MSI variants of 7-Zip directly on clean servers
+      - name: Install and upgrade 7-Zip x86 and x64 through the application catalog
         if: matrix.os == 'windows-2022'
+        env:
+          SPM_RUNNER: ${{ runner.environment }}
         shell: pwsh
         run: |
-          $payload = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP\online-image"
-          Copy-Item .\tests\OnlineFixture.ps1, .\tests\bin\Release\net462\ServerPatch.Tests.exe, .\tests\bin\Release\net462\ServerPatch.Tests.exe.config $payload.FullName
-          Copy-Item .\src\App\bin\Release\net462\ServerPatch.Core.dll, .\src\App\bin\Release\net462\ServerPatch.Windows.dll $payload.FullName
-          Invoke-WebRequest 'https://github.com/ip7z/7zip/releases/download/26.05/7z2605-x64.msi' -OutFile "$payload\7z2605-x64.msi"
-          Invoke-WebRequest 'https://github.com/ip7z/7zip/releases/download/26.05/7z2605.exe' -OutFile "$payload\7z2605.exe"
-          foreach ($variant in 'x64.msi', 'x86.exe') {
-            docker run --rm --env SPM_DISPOSABLE_ONLINE=1 --env "SPM_TEST_VARIANT=$variant" --volume "$($payload.FullName):C:\Payload:ro" mcr.microsoft.com/windows/servercore:ltsc2022 powershell.exe -NoProfile -NonInteractive -File C:\Payload\OnlineFixture.ps1
-            if ($LASTEXITCODE -ne 0) { throw "Online application upgrade failed for $variant." }
-          }
+          & .\tests\OnlineFixture.ps1 -Variants 'spm.7zip.x64.msi','spm.7zip.x86.exe' -Server '2022'
       - uses: actions/upload-artifact@v7.0.2
         if: matrix.os == 'windows-2022'
         with:
@@ -117,9 +111,33 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  desktop-install:
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6.1.0
+        with:
+          dotnet-version: 8.0.x
+      - run: dotnet build tests/ServerPatch.Tests.csproj -c Release
+      - name: Install, rediscover and upgrade WinMerge from the actual WinForms interface
+        shell: pwsh
+        env:
+          SPM_DISPOSABLE_DESKTOP: ${{ runner.environment }}
+        run: |
+          & .\tests\bin\Release\net462\ServerPatch.Tests.exe --desktop-install spm.winmerge.x64.exe
+          if ($LASTEXITCODE -ne 0) { throw 'The desktop application installation did not complete.' }
+
   release:
     name: Publish the tested portable application
-    needs: windows
+    needs: [windows, desktop-install]
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:

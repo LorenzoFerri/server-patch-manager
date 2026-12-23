@@ -61,6 +61,7 @@ public interface IUpdates
 }
 public interface IOnlineUpdates
 {
+    bool Supports(AppInfo variant);
     Task<PackageInfo> FindAsync(AppInfo app, CancellationToken token);
     Task ValidateAsync(AppChange change, CancellationToken token);
     Task<ItemResult> ApplyAsync(AppChange change, Action<ProgressEvent> progress, Action beforeInstall);
@@ -129,6 +130,7 @@ public sealed class AppInfo
 
 public sealed class AppChange
 {
+    public bool IsInstall { get; set; }
     public AppInfo Before { get; set; } = new();
     public PackageInfo Target { get; set; } = new();
 }

@@ -49,8 +49,8 @@ internal static class Summary
         $"{item.Title}   {item.Kb}   {Italian.Category(item.Category)}\n{item.Id}  rev. {item.Revision}    SQL {YesNo(item.Sql)}    Installazione separata {YesNo(item.Exclusive)}";
 
     public static string Change(AppChange item) =>
-        $"{item.Before.Name}    {item.Before.Architecture}   {item.Before.Locale}\n" +
-        $"{item.Target.Id}    {item.Before.Version} → {item.Target.Version}\n" +
+        $"{(item.IsInstall ? "Nuova installazione" : "Aggiornamento")}    {item.Before.Name}    {item.Before.Architecture}   {item.Before.Locale}\n" +
+        $"{item.Target.Id}    {(item.IsInstall ? "Versione " : item.Before.Version + " → ")}{item.Target.Version}\n" +
         $"Indirizzo di download    {item.Target.Source}\nSHA-256    {item.Target.Hash}\n";
 
     public static string Session(Job job)

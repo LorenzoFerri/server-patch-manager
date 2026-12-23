@@ -203,6 +203,44 @@ internal static class Program
         Click("Anteprima");
         Check(scenario.Draft.Apps.Single().Target.Id == "example", "Online-only selection included advanced offers.");
 
+        // Keep the existing selection until a replacement is confirmed and lookup succeeds.
+        Click("Windows Update");
+        Click("Scansiona Windows");
+        Click("Seleziona visibili non SQL");
+        Click("Applicazioni");
+        Click("Installa applicazione…");
+        VerifyGuide();
+        Check(!Visible(form).OfType<Button>().Single(b => b.Text == "Aggiungi al piano").Enabled,
+            "A new installation could silently replace earlier selections.");
+        Click("Annulla");
+        Click("Installa applicazione…");
+        Visible(form).OfType<CheckBox>().Single().Checked = true;
+        scenario.CancelInstall = true;
+        Click("Aggiungi al piano");
+        Click("Annulla");
+        Click("Rivedi piano");
+        Click("Anteprima");
+        Check(scenario.Draft.Apps.Single().Target.Id == "example" && scenario.Draft.Updates.Count > 0,
+            "Canceling an installation discarded existing selections.");
+        scenario.CancelInstall = false;
+        Visible(form).OfType<CheckBox>().Single(c => c.Text == "Pianifica intervento").Checked = true;
+        Click("Applicazioni");
+        Click("Installa applicazione…");
+        Visible(form).OfType<CheckBox>().Single().Checked = true;
+        var variants = Visible(form).OfType<ComboBox>().Single();
+        variants.SelectedValue = "example.x64";
+        Click("Aggiungi al piano");
+        Check(scenario.RequestedVariant == "example.x64" && Summary().Contains("Nuova installazione") &&
+            Summary().Contains("8.2") && !Summary().Contains("Windows Update"), "Wrong installation summary.");
+        Click("Anteprima");
+        draft = scenario.Draft;
+        Check(draft.Apps.Single().IsInstall && draft.Apps.Single().Target.Id == "example.x64" &&
+            draft.Apps.Single().Before.Version == "" && draft.Updates.Count == 0 && !draft.Deferred &&
+            !draft.BackupConfirmed && !draft.AdvancedApproved, "New installation retained a prior selection or approval.");
+        Click("Applicazioni");
+        Check(Grid().RowCount == 1 && true.Equals(Grid().Rows[0].Cells[0].Value) &&
+            Grid().Rows[0].Cells[3].Value.Equals("8.2"), "Missing selected installation in inventory.");
+
         Click("Cronologia");
         VerifyGuide();
         Click("Carica cronologia");
@@ -216,6 +254,10 @@ internal static class Program
         Click("Piano di intervento");
         Click("Anteprima");
         Check(scenario.Draft.Apps.Count == 0 && scenario.Draft.Updates.Count == 0, "Refresh retained selections.");
+        Click("Applicazioni");
+        Click("Installa applicazione…");
+        Click("Aggiungi al piano");
+        Check(Summary().Contains("Nuova installazione"), "Could not install with a fresh selection.");
         form.Close();
         Check(!scenario.Subscribed, "Window did not release its watcher.");
         Console.WriteLine($"Passed desktop smoke test at {size.Width} x {size.Height}.");

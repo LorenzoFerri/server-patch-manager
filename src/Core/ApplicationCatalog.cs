@@ -23,6 +23,37 @@ public sealed class ApplicationCatalog
         this.onlineUpdates = onlineUpdates;
     }
 
+    public List<AppInfo> Installable()
+    {
+        var installed = inventory.Read();
+        return Products.Catalog().Where(variant => !variant.LocalOnly && onlineUpdates.Supports(variant) &&
+            !installed.Any(item => Products.Conflicts(variant, item))).ToList();
+    }
+
+    public static void RequireAbsent(AppInfo variant, IEnumerable<AppInfo> inventory) =>
+        Safety.Require(!inventory.Any(item => Products.Conflicts(variant, item)),
+            "Il prodotto è già presente o esiste un’installazione in conflitto. Aggiorna l’inventario.");
+
+    public Task<AppChange> FindInstallAsync(Settings settings, string variantId, CancellationToken token) =>
+        Task.Run(async () =>
+        {
+            token.ThrowIfCancellationRequested();
+            Input.Validate(settings);
+            // Return a fresh instance. The canonical variant used by validation stays private.
+            var app = Products.Catalog().SingleOrDefault(v => v.PackageId == variantId);
+            Safety.Require(app != null && !app.LocalOnly, "Seleziona una variante installabile dal catalogo.");
+            Safety.Require(!Excluded(settings, app) && FindPolicy(settings, app.PackageId)?.Hold != true,
+                "Il profilo attivo esclude o sospende questa applicazione.");
+            RequireAbsent(app, inventory.Read());
+            token.ThrowIfCancellationRequested();
+            var target = await onlineUpdates.FindAsync(app, token).ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
+            Safety.Require(target != null && target.Id == variantId, "La risposta del catalogo non corrisponde alla selezione.");
+            var offer = new AppChange { IsInstall = true, Before = app, Target = target };
+            ValidateTarget(settings, offer);
+            return offer;
+        }, token);
+
     public Task<List<AppRow>> DiscoverAsync(Settings settings,
         IProgress<ProgressEvent> progress, CancellationToken token) => Task.Run(async () =>
     {
@@ -110,13 +141,21 @@ public sealed class ApplicationCatalog
             && app.Installer == allowed.Installer && app.Advanced == allowed.Advanced,
             "La variante dell’applicazione è cambiata. Aggiorna l’inventario.");
         Safety.Require(!Excluded(settings, app), "Applicazione esclusa dal profilo attivo.");
-        Safety.Require(Products.SupportsVersion(app.ProductId, app.Version)
-            && Products.SupportsVersion(app.ProductId, target.Version), "Versione dell’applicazione non supportata.");
+        if (change.IsInstall)
+            Safety.Require(app.Version == "" && app.Key == allowed.Key && app.PackageId == allowed.PackageId &&
+                target.Id == allowed.PackageId && app.ProductId == allowed.ProductId && app.Name == allowed.Name &&
+                app.Publisher == allowed.Publisher && app.Architecture == allowed.Architecture &&
+                app.Channel == allowed.Channel && app.Locale == allowed.Locale && app.Note == allowed.Note,
+                "I dati della nuova installazione non corrispondono alla variante del catalogo.");
+        else
+            Safety.Require(Products.SupportsVersion(app.ProductId, app.Version), "Versione installata non supportata.");
+        Safety.Require(Products.SupportsVersion(app.ProductId, target.Version), "Versione dell’applicazione non supportata.");
         var policy = FindPolicy(settings, app.PackageId);
         Safety.Require(policy == null || !policy.Hold, "Aggiornamenti sospesi per questa applicazione.");
         Safety.Require(policy == null || !policy.Bad.Any(v => Versions.Same(v, target.Version)),
             "Questa versione è sospesa.");
-        Safety.Require(Versions.Compare(target.Version, app.Version) > 0, "Non ci sono versioni più recenti approvate.");
+        Safety.Require(change.IsInstall || Versions.Compare(target.Version, app.Version) > 0,
+            "Non ci sono versioni più recenti approvate.");
         Safety.Require(target.Hash != null && Regex.IsMatch(target.Hash, @"\A[0-9a-fA-F]{64}\z") &&
             Versions.Valid(target.CatalogVersion) && target.FileName == "installer." + app.Installer &&
             Uri.TryCreate(target.Source, UriKind.Absolute, out var url) && url.Scheme == Uri.UriSchemeHttps &&

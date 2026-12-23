@@ -83,6 +83,7 @@ internal sealed class MaintenancePlan
             flag.Checked = false;
         var apps = window.Selection.Apps.Selected;
         var patches = window.Selection.Patches.Selected;
+        if (apps.Any(r => r.Offer.IsInstall)) schedule.Checked = false;
         authorize.Enabled = patches.Count + apps.Count > 0;
         counts.Text = $"Selezione    Windows Update {patches.Count}    /    Applicazioni {apps.Count}";
         sql.Visible = patches.Any(p => p.Sql);

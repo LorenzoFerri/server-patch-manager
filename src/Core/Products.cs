@@ -95,6 +95,31 @@ public static class Products
     public static string[] ProcessNames(string productId) =>
         Profiles.Single(p => Id.Equals(p.Product, productId)).Processes.Split(' ');
 
+    public static bool PublisherMatches(string productId, string publisher) =>
+        Profiles.Any(p => Id.Equals(p.Product, productId) && p.Publisher.Split('|').Contains(publisher, Id));
+
+    // Different installer formats and channels can replace the same application.
+    // The two VC++ runtimes have separate identities and can coexist.
+    private static string InstallationGroup(string productId) => productId switch
+    {
+        "firefox-esr" => "firefox",
+        "reader-x86" or "reader-x64" => "reader",
+        _ => productId
+    };
+
+    public static bool Conflicts(AppInfo variant, AppInfo installed)
+    {
+        var group = InstallationGroup(variant.ProductId);
+        if (Id.Equals(variant.PackageId, installed.PackageId) ||
+            Id.Equals(group, InstallationGroup(installed.ProductId))) return true;
+        if (!string.IsNullOrEmpty(installed.ProductId)) return false;
+
+        // Per-user, ambiguous or unsupported registrations can have no resolved ID.
+        // A matching display name blocks installation even when the publisher is unknown.
+        return Profiles.Any(p => Id.Equals(group, InstallationGroup(p.Product)) &&
+            (Id.Equals(p.Label, installed.Name) || p.Name.IsMatch(installed.Name ?? "")));
+    }
+
     public static bool SupportsVersion(string productId, string version)
     {
         var profile = Profiles.SingleOrDefault(p => Id.Equals(p.Product, productId));

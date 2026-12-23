@@ -24,8 +24,10 @@ internal static class OnlineUpdatesTests
         public readonly AppInfo App = Products.Catalog().Single(a => a.PackageId == "spm.7zip.x86.exe");
         public string Yaml = Manifest;
         public readonly List<string> Calls = new();
+        public readonly List<AppInfo> Registrations = new();
+        public Action OnManifest;
         public bool Offline, Changed;
-        public List<AppInfo> Read() => Changed ? new() : new() { App };
+        public List<AppInfo> Read() => Changed ? Registrations.ToList() : new() { App };
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
@@ -35,11 +37,14 @@ internal static class OnlineUpdatesTests
             var body = uri switch
             {
                 "https://api.github.com/repos/microsoft/winget-pkgs/contents/manifests/7/7zip/7zip?ref=master" =>
-                    "[{\"type\":\"dir\",\"name\":\"26.06\"},{\"type\":\"dir\",\"name\":\"26.07-preview\"}," +
-                    "{\"type\":\"dir\",\"name\":\"26.05\"},{\"type\":\"file\",\"name\":\"29.0\"}]",
+                    "[{\"type\":\"dir\",\"name\":\"26.05\"},{\"type\":\"dir\",\"name\":\"26.07-preview\"}," +
+                    "{\"type\":\"dir\",\"name\":\"26.06\"},{\"type\":\"file\",\"name\":\"29.0\"}]",
                 "https://raw.githubusercontent.com/microsoft/winget-pkgs/master/manifests/7/7zip/7zip/26.06/7zip.7zip.installer.yaml" => Yaml,
+                "https://raw.githubusercontent.com/microsoft/winget-pkgs/master/manifests/7/7zip/7zip/26.05/7zip.7zip.installer.yaml" =>
+                    Yaml.Replace("26.06", "26.05").Replace("7z2606", "7z2605"),
                 _ => throw new Exception("Unexpected or premature download " + uri)
             };
+            if (uri.EndsWith(".yaml", StringComparison.Ordinal)) OnManifest?.Invoke();
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body) });
         }
     }
@@ -92,5 +97,59 @@ internal static class OnlineUpdatesTests
         web.Changed = true;
         Check.Throws<InvalidOperationException>(() => online.ValidateAsync(offer, default).GetAwaiter().GetResult(),
             "Fresh inventory required before installation");
+        await FreshInstall();
+    }
+
+    private static async Task FreshInstall()
+    {
+        var web = new Catalog { Changed = true };
+        var requested = "26.05";
+        using var online = new OnlineUpdates(web, "", web, 6002, false, (app, releases) =>
+        {
+            Check.True(app.PackageId == web.App.PackageId && releases.SequenceEqual(new[] { "26.06", "26.05" }),
+                "The selector receives stable versions in descending order for this variant");
+            return requested;
+        });
+        var catalog = new ApplicationCatalog(web, online);
+        var change = await catalog.FindInstallAsync(new Settings(), web.App.PackageId, default);
+        Check.True(change.IsInstall && change.Target.Version == requested, "Resolve an earlier listed release for first install");
+        requested = "26.04";
+        Check.Throws<InvalidDataException>(() => online.FindAsync(web.App, default).GetAwaiter().GetResult(),
+            "A release outside the version list cannot be selected");
+        await online.ValidateAsync(change, default);
+        var calls = web.Calls.Count;
+        void Refuse(string reason) => Check.Throws<InvalidOperationException>(
+            () => online.ValidateAsync(change, default).GetAwaiter().GetResult(), reason);
+        change.Before.Version = "24.0";
+        Refuse("An upgrade cannot masquerade as a first installation");
+        change.Before.Version = "";
+        var other = Products.Catalog().Single(a => a.PackageId == "spm.7zip.x64.msi");
+        foreach (var existing in new[] { web.App, other, new AppInfo { Name = "7-Zip", PerUser = true } })
+        {
+            web.Registrations.Add(existing);
+            Refuse("An existing installation blocks installing the same product again");
+            web.Registrations.Clear();
+        }
+        Check.True(web.Calls.Count == calls, "Check the local inventory before requesting the manifest");
+        web.OnManifest = () => web.Registrations.Add(other);
+        Check.Throws<InvalidOperationException>(() => online.ApplyAsync(change, null,
+            () => throw new Exception("Unexpected launch")).GetAwaiter().GetResult(),
+            "A registration appearing during validation must block the download");
+        Check.True(web.Calls.Count == calls + 1 && web.Registrations.Count == 1, "Only the manifest was requested");
+
+        var chrome = Products.Catalog().Single(a => a.ProductId == "googlechrome" && a.Architecture == "x64");
+        var actual = Products.Catalog().Single(a => a.PackageId == chrome.PackageId);
+        actual.Key = "HKLM:x64:chrome";
+        actual.Version = "123.0.0.1";
+        actual.Publisher = "Google Inc.";
+        web.Registrations.Clear();
+        web.Registrations.Add(actual);
+        var installed = new AppChange { IsInstall = true, Before = chrome, Target = new PackageInfo { Version = actual.Version } };
+        online.CheckInventory(installed, true);
+        actual.Publisher = "Other";
+        Check.Throws<InvalidOperationException>(() => online.CheckInventory(installed, true), "Only approved publisher aliases");
+        actual.Publisher = chrome.Publisher;
+        actual.Architecture = "x86";
+        Check.Throws<InvalidOperationException>(() => online.CheckInventory(installed, true), "Verify the installed variant");
     }
 }

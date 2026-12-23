@@ -659,6 +659,8 @@ internal static class MaintenanceTests
             return draft;
         }
 
+        public bool Supports(AppInfo variant) => variant.ProductId is "7zip" or "git";
+
         public Task<PackageInfo> FindAsync(AppInfo app, CancellationToken token)
         {
             Lookups++;

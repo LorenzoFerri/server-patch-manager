@@ -1,0 +1,29 @@
+name: Application install and upgrade lab
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  applications:
+    strategy:
+      fail-fast: false
+      matrix:
+        server: ['2022', '2025']
+    runs-on: windows-${{ matrix.server }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6.1.0
+        with:
+          dotnet-version: 8.0.x
+      - run: dotnet build tests/ServerPatch.Tests.csproj -c Release
+      - name: Exercise every application profile in a separate clean image
+        env:
+          SPM_RUNNER: ${{ runner.environment }}
+          SERVER: ${{ matrix.server }}
+        shell: pwsh
+        run: |
+          $cases = Get-Content .\tests\ApplicationMatrix.txt
+          & .\tests\OnlineFixture.ps1 -Variants $cases -Server $env:SERVER

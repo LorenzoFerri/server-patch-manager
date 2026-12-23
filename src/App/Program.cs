@@ -1,5 +1,4 @@
 using System;
-using System.Net;
 using System.Reflection;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -25,50 +24,35 @@ internal static class Program
                     if (assembly.GetName().Version != Assembly.GetExecutingAssembly().GetName().Version) return 1;
                 return Products.Catalog().Count > 0 ? 0 : 1;
             }
-            // .NET 4.6.2 on older servers can default to TLS 1.0. Respect OS defaults on modern hosts.
-            if ((int)ServicePointManager.SecurityProtocol != 0)
-                ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
+            AppSession.ConfigureTransport();
             if (args.Length > 0 && !(args.Length == 1 && args[0] == "audit") &&
                 !(args.Length == 2 && args[0] is "run" or "boot" or "restart" or "show")) return 2;
 
-            var clock = new SystemClock();
             var store = new FileStore(StoreDirectory.OpenMachine());
-            var host = new WindowsHost();
-            var updates = new WindowsUpdates();
             var inventory = new WindowsInventory();
             using var online = new OnlineUpdates(inventory, store.Root);
-            var scheduler = new WindowsScheduler(store.Root);
-            var reports = new Reports(store.Root);
-            var journal = new JobJournal(store, reports, clock);
-            var maintenance = new Maintenance(store, clock, host, new HostReadiness(), scheduler, updates,
-                inventory, journal, online);
+            using var session = new AppSession(store, inventory, online);
+            var maintenance = session.Maintenance;
             if (args.Length == 2 && args[0] != "show")
             {
                 var job = Task.Run(() => maintenance.WorkerAsync(args[0], args[1])).GetAwaiter().GetResult();
                 return job.Phase is Phase.Failed or Phase.ReviewRequired ? 1 : 0;
             }
 
-            using var backup = new AcronisBackup(clock);
-            var logs = new SessionLogs(clock);
-            var inspection = new ServerInspection(clock, host, inventory, updates, backup, journal);
             if (args.Length == 1)
-                return inspection.AuditAsync().GetAwaiter().GetResult().Phase == Phase.Completed ? 0 : 1;
-
-            var catalog = new ApplicationCatalog(inventory, online);
-            var library = new SoftwareLibrary(store, catalog, journal);
-            var service = new ConsoleService(inspection, library, maintenance, store, reports, logs, logs);
+                return session.Service.AuditAsync().GetAwaiter().GetResult().Phase == Phase.Completed ? 0 : 1;
 
             string id = null;
             if (args.Length == 2)
             {
                 var job = store.Load(args[1]);
-                scheduler.ValidateWorker(job, "show");
+                session.Scheduler.ValidateWorker(job, "show");
                 id = job.Id;
-                if (!Safety.Active(job.Phase)) scheduler.Remove(job, false);
+                if (!Safety.Active(job.Phase)) session.Scheduler.Remove(job, false);
             }
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
-            using var window = new MainWindow(service, id);
+            using var window = new MainWindow(session.Service, id);
             window.FormClosing += (_, e) =>
             {
                 if (maintenance.Completion.IsCompleted) return;

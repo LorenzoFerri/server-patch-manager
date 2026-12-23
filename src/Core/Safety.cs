@@ -29,7 +29,7 @@ public static class Safety
             Require(job.Backup.Healthy && Id.Equals(job.Backup.Host, job.Host) &&
                 job.Backup.CheckedUtc <= now && now - job.Backup.CheckedUtc < 30 * Timing.Minute,
                 "Ripeti la verifica del backup. I dati sono incompleti, segnalano problemi o non sono più aggiornati.");
-        Require(job.Apps.Count + job.Updates.Count > 0, "Seleziona almeno un aggiornamento.");
+        Require(job.Apps.Count + job.Updates.Count > 0, "Seleziona almeno un’applicazione o un aggiornamento.");
         Require(job.Updates.All(p => p.Allowed) && job.Updates.Select(p => p.Id).Distinct(Id).Count() == job.Updates.Count,
             "Uno o più aggiornamenti sono bloccati o duplicati.");
         Require(!job.Updates.Any(p => p.Exclusive) || job.Updates.Count == 1,
@@ -37,6 +37,9 @@ public static class Safety
         Require(job.SqlApproved || !job.Updates.Any(p => p.Sql), "Gli aggiornamenti SQL richiedono un’approvazione esplicita.");
         Require(job.LicenseApproved || !job.Updates.Any(p => p.LicenseHash != ""), "Esamina le condizioni di licenza.");
         Require(job.Apps.Select(a => a.Target.Id).Distinct(Id).Count() == job.Apps.Count, "Applicazione selezionata più volte.");
+        foreach (var install in job.Apps.Where(a => a.IsInstall))
+            Require(!job.Apps.Any(a => a != install && Products.Conflicts(install.Before, a.Before)),
+                "Un’altra operazione nel piano è in conflitto con la nuova installazione.");
         Require(job.AdvancedApproved || !job.Apps.Any(a => a.Before.Advanced), "Esamina le modifiche avanzate alle applicazioni.");
         Require(!job.Apps.Any(a => a.Before.LocalOnly),
             "Una delle applicazioni selezionate non consente aggiornamenti diretti dal produttore.");

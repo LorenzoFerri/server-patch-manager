@@ -51,6 +51,9 @@ public sealed class ConsoleService : IConsoleService
     public Task CancelAsync(string id) => Task.Run(() => maintenance.Cancel(id));
     public Task RecoverAsync(string id) => Task.Run(() => maintenance.Recover(id));
 
+    public Task<List<AppInfo>> InstallableAsync() => library.InstallableAsync();
+    public Task<AppChange> FindInstallAsync(string variantId, CancellationToken token) =>
+        library.FindInstallAsync(variantId, token);
     public Task<List<AppRow>> AppsAsync(IProgress<ProgressEvent> progress, CancellationToken token) =>
         library.AppsAsync(progress, token);
     public Task<Settings> SettingsAsync() => library.SettingsAsync();

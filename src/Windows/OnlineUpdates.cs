@@ -22,14 +22,23 @@ public sealed class OnlineUpdates : IOnlineUpdates, IDisposable
     private readonly PublisherInstaller installer;
     private readonly int build;
     private readonly bool os64;
+    private readonly Func<AppInfo, IReadOnlyList<string>, string> selectRelease;
 
-    public OnlineUpdates(IInventory inventory, string root) : this(inventory, root, new HttpClientHandler
-    {
-        AllowAutoRedirect = false, UseCookies = false, UseDefaultCredentials = false
-    }, Environment.OSVersion.Version.Build, Environment.Is64BitOperatingSystem) { }
+    public OnlineUpdates(IInventory inventory, string root) : this(inventory, root, Latest) { }
+
+    internal OnlineUpdates(IInventory inventory, string root, Func<AppInfo, IReadOnlyList<string>, string> selector)
+        : this(inventory, root, new HttpClientHandler
+        {
+            AllowAutoRedirect = false, UseCookies = false, UseDefaultCredentials = false
+        }, Environment.OSVersion.Version.Build, Environment.Is64BitOperatingSystem, selector) { }
 
     internal OnlineUpdates(IInventory inventory, string root, HttpMessageHandler handler, int build, bool os64)
+        : this(inventory, root, handler, build, os64, Latest) { }
+
+    internal OnlineUpdates(IInventory inventory, string root, HttpMessageHandler handler, int build, bool os64,
+        Func<AppInfo, IReadOnlyList<string>, string> selector)
     {
+        selectRelease = selector ?? throw new ArgumentNullException(nameof(selector));
         this.inventory = inventory;
         this.build = build;
         this.os64 = os64;
@@ -75,25 +84,40 @@ public sealed class OnlineUpdates : IOnlineUpdates, IDisposable
         }
     }
 
+    private static string Latest(AppInfo app, IReadOnlyList<string> releases) => releases[0];
+
+    public bool Supports(AppInfo variant)
+    {
+        try { OnlineRules.Identifier(variant, build, os64); return true; }
+        catch (NotSupportedException) { return false; }
+    }
+
     public async Task<PackageInfo> FindAsync(AppInfo app, CancellationToken token)
     {
         var id = OnlineRules.Identifier(app, build, os64);
+        var releases = await ReleasesAsync(app, id, token).ConfigureAwait(false);
+        if (releases.Count == 0) throw new NotSupportedException("Nessuna versione stabile compatibile nel catalogo.");
+        var version = selectRelease(app, releases);
+        if (!releases.Contains(version, StringComparer.Ordinal))
+            throw new InvalidDataException("La versione selezionata non compare nel catalogo WinGet.");
+        return await ResolveAsync(app, id, version, token).ConfigureAwait(false);
+    }
+
+    private async Task<IReadOnlyList<string>> ReleasesAsync(AppInfo app, string id, CancellationToken token)
+    {
         var url = "https://api.github.com/repos/microsoft/winget-pkgs/contents/" + Folder(id) + "?ref=master";
         var data = await ReadAsync(url, token).ConfigureAwait(false);
-        string version;
         try
         {
             using var stream = new MemoryStream(data, false);
             var entries = (Entry[])new DataContractJsonSerializer(typeof(Entry[])).ReadObject(stream);
             if (entries == null || entries.Length >= 1000)
                 throw new InvalidDataException("Elenco delle versioni assente o incompleto.");
-            version = entries.Where(e => e?.Type == "dir" && OnlineRules.VersionInChannel(app, e.Name))
+            return entries.Where(e => e?.Type == "dir" && OnlineRules.VersionInChannel(app, e.Name))
                 .Select(e => e.Name).OrderByDescending(Versions.Parse).ThenByDescending(v => v, StringComparer.Ordinal)
-                .FirstOrDefault();
+                .ToList().AsReadOnly();
         }
         catch (SerializationException ex) { throw new InvalidDataException("Risposta del catalogo non valida.", ex); }
-        if (version == null) throw new NotSupportedException("Nessuna versione stabile compatibile nel catalogo.");
-        return await ResolveAsync(app, id, version, token).ConfigureAwait(false);
     }
 
     private async Task<PackageInfo> ResolveAsync(AppInfo app, string id, string version, CancellationToken token)
@@ -109,13 +133,21 @@ public sealed class OnlineUpdates : IOnlineUpdates, IDisposable
         return OnlineRules.Select(app, version, build, os64, yaml);
     }
 
-    private void CheckInventory(AppChange change, bool installed)
+    internal void CheckInventory(AppChange change, bool installed)
     {
         var app = change.Before;
-        var current = inventory.Read().SingleOrDefault(candidate => !candidate.PerUser && candidate.PackageId == app.PackageId);
+        var entries = inventory.Read();
+        if (change.IsInstall && !installed)
+        {
+            ApplicationCatalog.RequireAbsent(app, entries);
+            return;
+        }
+
+        var current = entries.SingleOrDefault(candidate => !candidate.PerUser && candidate.PackageId == app.PackageId);
         if (current == null || current.ProductId != app.ProductId || current.Architecture != app.Architecture ||
             current.Channel != app.Channel || current.Locale != app.Locale || current.Installer != app.Installer ||
-            current.Advanced != app.Advanced || current.LocalOnly || current.Publisher != app.Publisher ||
+            current.Advanced != app.Advanced || current.LocalOnly ||
+            (change.IsInstall ? !Products.PublisherMatches(app.ProductId, current.Publisher) : current.Publisher != app.Publisher) ||
             (!installed && (current.Key != app.Key || current.Name != app.Name)) ||
             !Versions.Same(current.Version, installed ? change.Target.Version : app.Version))
             throw new InvalidOperationException(installed
@@ -127,11 +159,12 @@ public sealed class OnlineUpdates : IOnlineUpdates, IDisposable
     {
         var app = change.Before;
         var target = change.Target;
-        var id = OnlineRules.Identifier(app, build, os64);
-        if (string.IsNullOrEmpty(app.PackageId) ||
-            app.PackageId != target.Id || !Versions.Valid(target.Version) ||
-            Versions.Compare(target.Version, app.Version) <= 0)
+        if (change.IsInstall)
+            ApplicationCatalog.ValidateTarget(new Settings(), change);
+        else if (string.IsNullOrEmpty(app.PackageId) || app.PackageId != target.Id ||
+            !Versions.Valid(target.Version) || Versions.Compare(target.Version, app.Version) <= 0)
             throw new InvalidOperationException("Aggiornamento online non valido.");
+        var id = OnlineRules.Identifier(app, build, os64);
         CheckInventory(change, false);
         // Re-resolve the exact approved release, never substitute the latest.
         var approved = await ResolveAsync(app, id, target.CatalogVersion, token).ConfigureAwait(false);
@@ -143,6 +176,8 @@ public sealed class OnlineUpdates : IOnlineUpdates, IDisposable
     public async Task<ItemResult> ApplyAsync(AppChange change, Action<ProgressEvent> progress, Action beforeInstall)
     {
         await ValidateAsync(change, CancellationToken.None).ConfigureAwait(false);
+        // A new registration can appear during the network request for the approved manifest.
+        if (change.IsInstall) CheckInventory(change, false);
         var result = await installer.ApplyAsync(change, progress, () =>
         {
             CheckInventory(change, false);

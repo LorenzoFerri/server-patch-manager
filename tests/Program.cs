@@ -33,11 +33,12 @@ internal static class Check
 
 internal static class Program
 {
+    [STAThread]
     private static int Main(string[] args)
     {
-        if (args.Length == 1 && args[0] == "--online-fixture")
+        if (args.Length == 2 && args[0] is "--online-fixture" or "--desktop-install")
         {
-            try { OnlineFixture.Run().GetAwaiter().GetResult(); return 0; }
+            try { OnlineFixture.Run(args[1], args[0] == "--desktop-install"); return 0; }
             catch (Exception error) { Console.Error.WriteLine(error); return 1; }
         }
         if (args.Length > 0)

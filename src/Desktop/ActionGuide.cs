@@ -34,6 +34,11 @@ internal sealed class ActionGuide : Panel
             var description = new Label { Text = text, ForeColor = Ui.Ink, UseMnemonic = false };
             entry.NameLabel = name;
             entry.TextLabel = description;
+            entry.Command = button;
+            button.VisibleChanged += (_, _) =>
+            {
+                if (Parent != null && name.Visible != button.Visible) Fit(Parent.ClientSize);
+            };
             entries.Add(entry);
             list.Controls.Add(name);
             list.Controls.Add(description);
@@ -94,6 +99,8 @@ internal sealed class ActionGuide : Panel
         {
             var name = entry.NameLabel;
             var description = entry.TextLabel;
+            name.Visible = description.Visible = entry.Command.Visible;
+            if (!entry.Command.Visible) continue;
             int titleHeight = Place(name, gap, y, titleWidth);
             int textHeight = side ? Place(description, gap, y + titleHeight + 2, width)
                 : Place(description, titleWidth + 2 * gap, y, width - titleWidth - gap);
@@ -106,6 +113,7 @@ internal sealed class ActionGuide : Panel
             Height = Math.Min(rowHeight + 3 * gap, area.Height / 4);
             foreach (var entry in entries)
             {
+                if (!entry.Command.Visible) continue;
                 entry.NameLabel.Top = entry.TextLabel.Top = y;
                 y += rowHeight + 2 * gap;
             }
@@ -126,6 +134,7 @@ internal sealed class ActionGuide : Panel
     {
         public string Caption { get; }
         public string Text { get; }
+        public Button Command { get; set; }
         public Label NameLabel { get; set; }
         public Label TextLabel { get; set; }
         public Entry(string caption, string text) { Caption = caption; Text = text; }
@@ -155,6 +164,9 @@ internal sealed class ActionGuide : Panel
         Page.Applications => new[]
         {
             new Entry("Cerca online", "Confronta le versioni installate con il catalogo WinGet e propone gli aggiornamenti compatibili."),
+            new Entry("Installa applicazione…", "Scegli un’applicazione da installare sul server. Il programma cerca la versione online."),
+            new Entry("Aggiungi al piano", "Prepara la nuova installazione da sola. Se ci sono altre selezioni, conferma la sostituzione."),
+            new Entry("Annulla", "Torna alle applicazioni senza modificare la selezione."),
             new Entry("Seleziona standard visibili", "Seleziona le proposte standard visibili. Le operazioni avanzate richiedono una scelta esplicita."),
             new Entry("Deseleziona tutto", "Toglie le spunte da tutte le applicazioni, comprese quelle nascoste."),
             new Entry("Dettagli", "Mostra versione, architettura e motivo della scelta. Per gli aggiornamenti indica origine e impronta SHA-256."),
