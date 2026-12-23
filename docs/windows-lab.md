@@ -1,6 +1,10 @@
 # Windows Server lab protocol
 
-**Pending.** No Windows VM results have been recorded. Automated checks do not establish compatibility with live Windows services, installers or restarts.
+[Windows CI](https://github.com/LorenzoFerri/server-patch-manager/actions/workflows/build.yml) exercises the desktop with synthetic data, native inventory, local WUA history and verification, and application setup and repair on Server 2022 and 2025. The disconnected container check covers initial Chocolatey installation on Server Core 2022. It does not establish support for running the GUI on Core.
+
+**End-to-end maintenance remains pending.** The matrix below is for real update services, application upgrades and restarts. Use the separate [legacy matrix](../legacy/README.md) for 2008 SP2, 2008 R2 SP1, 2012 and 2012 R2. Build and language fixtures cannot establish that old machines load the binary.
+
+A fresh Windows image can return `0x80248014` if the service is missing from its local update store. In that case verification must report an unconfirmed revision and require review. The manager must not register a new service or switch update source.
 
 ## Test matrix
 

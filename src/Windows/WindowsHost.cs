@@ -137,10 +137,14 @@ public sealed class WindowsHost : IHost
         if (host.Server)
         {
             using var version = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion");
-            var installation = version?.GetValue("InstallationType") as string;
-            if (!Names.Equals(installation, "Server"))
-                host.Issues.Add("Audit only. Maintenance requires Windows Server with Desktop Experience.");
+            CheckInstallation(host, version?.GetValue("InstallationType") as string);
         }
+    }
+
+    internal static void CheckInstallation(HostSnapshot host, string installation)
+    {
+        if (!Names.Equals(installation, "Server"))
+            host.Issues.Add("Audit only. Maintenance requires Windows Server with Desktop Experience.");
     }
 
     internal static bool RoleMatches(uint productType, int role) => productType switch

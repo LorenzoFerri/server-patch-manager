@@ -27,6 +27,16 @@ public sealed class ApplicationCatalog
         this.feed = feed;
     }
 
+    public Task<List<PackageInfo>> SearchAsync(string source, string id, CancellationToken token) =>
+        packages.ListAsync(source, false, id, token);
+
+    internal Task<FeedSnapshot> ExecuteAsync(FeedRequest request, Settings settings,
+        IProgress<ProgressEvent> progress, CancellationToken token)
+    {
+        var apps = request.Action == FeedAction.Prune ? inventory.Read() : new List<AppInfo>();
+        return feed.ExecuteAsync(request, settings, apps, e => progress?.Report(e), token);
+    }
+
     public Task<List<AppRow>> DiscoverAsync(Settings settings, bool online,
         IProgress<ProgressEvent> progress, CancellationToken token) => Task.Run(async () =>
     {

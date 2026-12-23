@@ -7,14 +7,14 @@
 [Setup]
 AppId={{03608928-9C40-4208-A021-B53A1E526546}
 AppName=Server Patch Manager
-AppVersion=0.1.0
+AppVersion={#ProductVersion}
 AppSupportURL=https://github.com/LorenzoFerri/server-patch-manager
 DefaultDirName={autopf}\Server Patch Manager
-UninstallDisplayIcon={app}\ServerPatch.exe
+UninstallDisplayName=Server Patch Manager {#ProductVersion}
 PrivilegesRequired=admin
 ArchitecturesAllowed=x64os
 ArchitecturesInstallIn64BitMode=x64os
-MinVersion=10.0.14393
+MinVersion=6.1sp1
 UsePreviousAppDir=no
 DisableWelcomePage=yes
 DisableDirPage=yes
@@ -39,32 +39,44 @@ Name: "de"; MessagesFile: "compiler:Languages\German.isl"
 Name: "fr"; MessagesFile: "compiler:Languages\French.isl"
 
 [Files]
+Source: "{#Output}\ServerPatchLegacyAudit.exe"; DestDir: "{app}"; Flags: ignoreversion; Check: not Modern
 Source: "{#Inputs}\ndp48.exe"; Flags: dontcopy
 Source: "{#Inputs}\{#Choco}"; Flags: dontcopy
-Source: "{#App}\ServerPatch.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#App}\ServerPatch.exe.config"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#App}\ServerPatch.Core.dll"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#App}\ServerPatch.Windows.dll"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#App}\ServerPatch.Desktop.dll"; DestDir: "{app}"; Flags: ignoreversion
-Source: "notices\*"; DestDir: "{app}\notices"; Flags: ignoreversion
+Source: "{#App}\ServerPatch.exe"; DestDir: "{app}"; Flags: ignoreversion; Check: Modern
+Source: "{#App}\ServerPatch.exe.config"; DestDir: "{app}"; Flags: ignoreversion; Check: Modern
+Source: "{#App}\ServerPatch.Core.dll"; DestDir: "{app}"; Flags: ignoreversion; Check: Modern
+Source: "{#App}\ServerPatch.Windows.dll"; DestDir: "{app}"; Flags: ignoreversion; Check: Modern
+Source: "{#App}\ServerPatch.Desktop.dll"; DestDir: "{app}"; Flags: ignoreversion; Check: Modern
+Source: "notices\*"; DestDir: "{app}\notices"; Flags: ignoreversion; Check: Modern
 #ifdef ArchiveDigest
-Source: "{#Output}\customer\Feed\*.nupkg"; DestDir: "{tmp}\Deployment\Feed"; Flags: deleteafterinstall
-Source: "{#Output}\customer\Feed\SHA256SUMS"; DestDir: "{tmp}\Deployment\Feed"; Flags: deleteafterinstall
+Source: "{#Output}\customer\Feed\*.nupkg"; DestDir: "{tmp}\Deployment\Feed"; Flags: deleteafterinstall; Check: Modern
+Source: "{#Output}\customer\Feed\SHA256SUMS"; DestDir: "{tmp}\Deployment\Feed"; Flags: deleteafterinstall; Check: Modern
 #ifdef IncludeProfile
-Source: "{#Output}\customer\profile.json"; DestDir: "{tmp}\Deployment"; Flags: deleteafterinstall
+Source: "{#Output}\customer\profile.json"; DestDir: "{tmp}\Deployment"; Flags: deleteafterinstall; Check: Modern
 #endif
 #endif
 
 [Icons]
-Name: "{commonprograms}\Server Patch Manager"; Filename: "{app}\ServerPatch.exe"
-Name: "{commondesktop}\Server Patch Manager"; Filename: "{app}\ServerPatch.exe"
+Name: "{commonprograms}\Server Patch Manager"; Filename: "{app}\ServerPatchLegacyAudit.exe"; Check: not Modern
+Name: "{commondesktop}\Server Patch Manager"; Filename: "{app}\ServerPatchLegacyAudit.exe"; Check: not Modern
+Name: "{commonprograms}\Server Patch Manager"; Filename: "{app}\ServerPatch.exe"; Check: Modern
+Name: "{commondesktop}\Server Patch Manager"; Filename: "{app}\ServerPatch.exe"; Check: Modern
 
 [Run]
-Filename: "{app}\ServerPatch.exe"; WorkingDir: "{app}"; Flags: nowait runascurrentuser skipifsilent
+Filename: "{app}\ServerPatchLegacyAudit.exe"; WorkingDir: "{app}"; Flags: nowait runascurrentuser skipifsilent; Check: not Modern
+Filename: "{app}\ServerPatch.exe"; WorkingDir: "{app}"; Flags: nowait runascurrentuser skipifsilent; Check: Modern
 
 [Code]
 const
   EnvironmentKey = 'SYSTEM\CurrentControlSet\Control\Session Manager\Environment';
+
+function Modern: Boolean;
+var
+  Version: TWindowsVersion;
+begin
+  GetWindowsVersionEx(Version);
+  Result := (Version.Major >= 10) and (Version.Build >= 14393);
+end;
 
 function MachineChocolatey: String;
 begin
@@ -111,6 +123,7 @@ var
   Version, Root: String;
 begin
   Result := '';
+  if not Modern then exit;
   if not RegQueryStringValue(HKLM64, 'SOFTWARE\Microsoft\PowerShell\3\PowerShellEngine', 'PowerShellVersion', Version)
     or (Copy(Version, 1, 3) <> '5.1')
     or not FileExists(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe')) then
@@ -151,7 +164,7 @@ procedure CurStepChanged(CurStep: TSetupStep);
 var
   Code: Integer;
 begin
-  if CurStep <> ssPostInstall then exit;
+  if (CurStep <> ssPostInstall) or not Modern then exit;
   if not Exec(ExpandConstant('{app}\ServerPatch.exe'),
     ExpandConstant('provision "{tmp}\Deployment" {#ArchiveDigest}'), ExpandConstant('{app}'),
     SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then

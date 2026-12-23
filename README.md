@@ -4,15 +4,31 @@ A Windows Forms desktop application for local Windows Server maintenance. It use
 
 **Lab build, unsigned.** Start with an isolated, restorable VM. Installation and scheduled restart are real operations. The [lab matrix](docs/windows-lab.md) tracks the scenarios that still need verification. Review the code, package scripts and signing policy before deployment.
 
+[**Download a versioned build**](https://github.com/LorenzoFerri/server-patch-manager/releases) · [Installation guide](docs/setup.md) · [Lab checklist](docs/windows-lab.md)
+
+| Target | File to open | Scope |
+| --- | --- | --- |
+| Server 2016, 2019, 2022 or 2025 with Desktop Experience | `ServerPatchManager-<version>-Setup.exe` | Graphical maintenance application |
+| Server 2008 R2 SP1, 2012 or 2012 R2 x64 with desktop | Same setup | Automatically selects read-only inventory |
+| Server 2008 SP2 x86 or x64 with WoW64 | `ServerPatchLegacyAudit-<version>.exe` | Portable read-only inventory |
+
+These are design targets. The [legacy tool](legacy/README.md) still needs actual 2008 and 2012 testing. It uses native Windows APIs and runs without .NET, PowerShell or Chocolatey. No setup is needed when opening the standalone inventory file.
+
 ## One-file setup
 
-Open **ServerPatchManager-Setup.exe** on the target x64 Windows machine and approve the Windows elevation prompt. Setup installs the application, creates Start Menu and desktop shortcuts and opens the graphical interface. No terminal, file extraction or prerequisite downloads are needed on the target. Get the latest passing installer from the [Windows workflow](https://github.com/LorenzoFerri/server-patch-manager/actions/workflows/build.yml) or use a signed copy prepared by your technician.
+Open the setup executable on the target x64 Windows machine and approve the Windows elevation prompt. Setup installs the application, creates Start Menu and desktop shortcuts and opens the graphical interface. No terminal, file extraction or prerequisite downloads are needed on the target. Use a signed copy prepared by your technician for managed deployments.
 
 The installer carries the [official Chocolatey CLI 2.8.0 MSI](https://github.com/chocolatey/choco/releases/tag/2.8.0) and the [Microsoft .NET Framework 4.8 offline redistributable](https://dotnet.microsoft.com/en-us/download/dotnet-framework/net48). It reuses a working machine-wide Chocolatey 2.x installation. It stops on conflicting registrations, missing Windows PowerShell 5.1 or a failed verification. If Windows requires a restart during setup, restart at a safe time and reopen the file. Uninstalling the app leaves Chocolatey, .NET and the protected session history intact.
 
 The public setup contains the tools, not a customer's software or configuration. A technician can [bundle a reviewed archive and initial profile](docs/setup.md) in the same executable. This removes manual imports on each server. Setup never approves updates or schedules a maintenance restart.
 
-## First run
+## Desktop preview
+
+![Server tab on Windows, using synthetic inventory](docs/server.png)
+
+The screenshot shows a test machine populated with synthetic records by the Windows desktop smoke test.
+
+## First run on a modern server
 
 1. Use the installed **Server Patch Manager** shortcut. Keep reports and job state under the protected machine store.
 2. Review **Server** and any incomplete checks. **Windows Update** uses the machine's existing update source. A scan may refresh Windows metadata.
@@ -66,6 +82,10 @@ dotnet build ServerPatch.sln -c Release
 .\tests\bin\Release\net462\ServerPatch.Tests.exe it-IT
 ~~~
 
-See [installer build instructions](docs/setup.md) to produce the offline executable. The raw build output is under `src/App/bin/Release/net462`. Pass `en-US --windows` to the test executable on a disposable elevated Windows Server runner to include native host, registry and local WUA history checks. [CI](.github/workflows/build.yml) targets Windows Server 2022 and 2025 and runs the suite under six regional formats. Changing process culture does not change the OS language. Tests never run an installer, register a task or reboot a machine.
+See [installer build instructions](docs/setup.md) to produce the offline executable. The raw build output is under `src/App/bin/Release/net462`. Pass `en-US --windows` to the test executable on a disposable elevated Windows Server runner to include native host, registry and local WUA history checks. [CI](.github/workflows/build.yml) targets Windows Server 2022 and 2025 and runs the suite under six regional formats. Changing process culture does not change the OS language. CI tests installation and repair on disposable runners, and initial setup with no network and no existing Chocolatey in a Windows Server Core 2022 container. No live maintenance job, application upgrade or reboot is performed.
+
+## Releases
+
+Set the version in [Directory.Build.props](Directory.Build.props) and push a matching tag such as `v0.1.0-preview.1`. After both Windows builds pass, the release job publishes the two tested executables and `SHA256SUMS`. A suffix such as `-preview.1` marks the release as a prerelease. Branch pushes and pull requests run the checks without publishing.
 
 For an offline Linux development check with the Mono 4.6.2 reference assemblies in `/usr/lib/mono/4.6.2-api`, build the same solution and use `mono tests/bin/Release/net462/ServerPatch.Tests.exe it-IT`. The application itself is Windows-only.

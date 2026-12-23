@@ -299,7 +299,7 @@ internal static class MaintenanceTests
     }
 
     // Each worker gets a fresh coordinator. The files, simulated clock and platform state survive.
-    private sealed class Lab : IDisposable, IClock, IHost, IReadiness, IScheduler, IReports,
+    internal sealed class Lab : IDisposable, IClock, IHost, IReadiness, IScheduler, IReports,
         IUpdates, IPackages, IFeed, IInventory
     {
         public long UtcNow { get; set; } = new DateTime(2025, 2, 3, 10, 0, 0, DateTimeKind.Utc).Ticks;

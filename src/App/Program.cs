@@ -45,10 +45,13 @@ internal static class Program
 
             using var backup = new AcronisBackup(clock);
             var logs = new SessionLogs(clock);
-            var service = new ConsoleService(store, clock, host, inventory, updates, packages, feed, backup,
-                reports, logs, logs, new ApplicationCatalog(inventory, packages, feed), maintenance, journal);
+            var inspection = new ServerInspection(clock, host, inventory, updates, backup, journal);
             if (args.Length == 1)
-                return service.AuditAsync().GetAwaiter().GetResult().Phase == Phase.Completed ? 0 : 1;
+                return inspection.AuditAsync().GetAwaiter().GetResult().Phase == Phase.Completed ? 0 : 1;
+
+            var catalog = new ApplicationCatalog(inventory, packages, feed);
+            var library = new SoftwareLibrary(store, catalog, journal);
+            var service = new ConsoleService(inspection, library, maintenance, store, reports, logs, logs);
 
             string id = null;
             if (args.Length == 2)

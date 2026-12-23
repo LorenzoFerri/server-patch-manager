@@ -31,7 +31,10 @@ Get-VerifiedDependency 'ndp48.exe' `
     'https://download.microsoft.com/download/f/3/a/f3a6af84-da23-40a5-8d1c-49cc10c8e76f/NDP48-x86-x64-AllOS-ENU.exe' `
     '0A3A390C47E639D0F7FC65B21195FEE6B7F65B066F80F70C60FAB191D14B7E40'
 
-$arguments = @()
+[xml]$props = Get-Content -Raw -LiteralPath (Join-Path $repo 'Directory.Build.props')
+$version = $props.SelectSingleNode('/Project/PropertyGroup/Version').InnerText
+if ($version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$') { throw 'Invalid application version.' }
+$arguments = @("/DProductVersion=$version")
 if ($CustomerFolder -or $ArchiveDigest) {
     if ($env:GITHUB_ACTIONS) { throw 'Customer payloads must stay out of public CI.' }
     if (!$CustomerFolder -or $ArchiveDigest -notmatch '^[a-fA-F0-9]{64}$') {
@@ -58,7 +61,7 @@ if ($CustomerFolder -or $ArchiveDigest) {
     finally { Remove-Item -LiteralPath $folder -Recurse -Force }
 }
 else {
-    & $Compiler (Join-Path $PSScriptRoot 'ServerPatch.iss')
+    & $Compiler @arguments (Join-Path $PSScriptRoot 'ServerPatch.iss')
     if ($LASTEXITCODE -ne 0) { throw 'Installer compilation failed.' }
 }
 Get-FileHash -LiteralPath (Join-Path $artifacts 'ServerPatchManager-Setup.exe') -Algorithm SHA256

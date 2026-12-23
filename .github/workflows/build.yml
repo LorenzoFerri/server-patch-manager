@@ -32,6 +32,16 @@ jobs:
           [void][System.Management.Automation.Language.Parser]::ParseFile(
             (Resolve-Path tools/LegacyAudit.ps1).Path, [ref]$null, [ref]$errors)
           if ($errors) { throw ($errors -join [Environment]::NewLine) }
+      - name: Check legacy inventory and pre-2016 fixtures
+        shell: powershell
+        run: |
+          & .\tests\LegacyAudit.Tests.ps1
+          & .\legacy\build.ps1
+          foreach ($mode in '--self-test', '--probe') {
+            $result = Start-Process '.\artifacts\ServerPatchLegacyAudit.exe' -ArgumentList $mode -PassThru -Wait
+            if ($result.ExitCode -ne 0) { throw "Native legacy audit $mode failed with $($result.ExitCode)" }
+            Write-Host "Legacy $mode passed on the current runner."
+          }
       - name: Exercise Windows integrations in read-only mode and test six regional formats
         shell: pwsh
         run: |
@@ -90,7 +100,9 @@ jobs:
         if: matrix.os == 'windows-2022'
         with:
           name: ServerPatch-x64-lab
-          path: artifacts/ServerPatchManager-Setup.exe
+          path: |
+            artifacts/ServerPatchManager-Setup.exe
+            artifacts/ServerPatchLegacyAudit.exe
           if-no-files-found: error
           retention-days: 14
       - uses: actions/upload-artifact@v7.0.2
@@ -100,3 +112,38 @@ jobs:
           path: server-preview.png
           if-no-files-found: error
           retention-days: 14
+
+  release:
+    name: Publish the tested Windows binaries
+    needs: windows
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: ServerPatch-x64-lab
+          path: dist
+      - name: Match tag to product version and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(python3 -c "import xml.etree.ElementTree as xml; print(xml.parse('Directory.Build.props').findtext('PropertyGroup/Version'))")
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ && "$TAG" == "v$version" ]] || { echo 'Tag and built version must match.'; exit 1; }
+          flags=()
+          if [[ "$version" == *-* ]]; then flags+=(--prerelease); fi
+          cd dist
+          setup="ServerPatchManager-$version-Setup.exe"
+          legacy="ServerPatchLegacyAudit-$version.exe"
+          mv ServerPatchManager-Setup.exe "$setup"
+          mv ServerPatchLegacyAudit.exe "$legacy"
+          sha256sum "$setup" "$legacy" > SHA256SUMS
+          gh release create "$TAG" "$setup" "$legacy" SHA256SUMS --verify-tag "${flags[@]}" \
+            --title "Server Patch Manager $version" --notes-file ../.github/release-notes.md
