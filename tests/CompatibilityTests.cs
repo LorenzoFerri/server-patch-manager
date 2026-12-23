@@ -62,7 +62,7 @@ internal static class CompatibilityTests
             var host = new HostSnapshot
             {
                 Host = "NODE", Admin = true, Server = productType is 2 or 3, OS = caption,
-                Build = build, Role = role, FreeBytes = 50L << 30, Zone = "UTC",
+                Build = build, Role = role, HyperV = false, FreeBytes = 50L << 30, Zone = "UTC",
                 BootId = "2025-02-01T10:00:00.0000000Z", Source = "9482f4b4-e343-43b6-b170-9a65bc822c77",
                 Domain = "unit.example", DomainHealthy = true, DomainControllers = 2,
                 Pdc = role == 5 ? "node.unit.example" : "peer.unit.example", Partner = "peer.unit.example"
@@ -93,6 +93,9 @@ internal static class CompatibilityTests
             job.RestartNeeded = host.PendingRestart = true;
             Safety.CheckHost(job, host, true);
             job.RestartNeeded = host.PendingRestart = false;
+            host.HyperV = null;
+            Reject("unverified Hyper-V status");
+            host.HyperV = false;
             if (build is 6002 or 6003)
             {
                 host.HyperV = job.AllowHyperV = job.AllowHyperVRestart = true;

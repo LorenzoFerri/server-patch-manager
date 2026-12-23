@@ -63,13 +63,24 @@ public sealed class CatalogRateLimitException : System.IO.IOException
 {
     public CatalogRateLimitException(string message) : base(message) { }
 }
-public interface IOnlineUpdates
+public interface IPackageSource
 {
     bool Supports(AppInfo variant);
     Task<PackageInfo> FindAsync(AppInfo app, CancellationToken token);
+}
+public interface IApplicationArchive : IPackageSource
+{
+    IReadOnlyDictionary<string, string> VersionsByVariant();
+    Task<PackageInfo> DownloadAsync(AppInfo variant, int reserveGb, CancellationToken token);
+    string Export(string path, IProgress<ProgressEvent> progress, CancellationToken token);
+    int Import(string path, string hash, int reserveGb, IProgress<ProgressEvent> progress, CancellationToken token);
+}
+public interface IApplicationInstaller
+{
     Task ValidateAsync(AppChange change, CancellationToken token);
     Task<ItemResult> ApplyAsync(AppChange change, Action<ProgressEvent> progress, Action beforeInstall);
 }
+public interface IOnlineUpdates : IPackageSource, IApplicationInstaller { }
 
 public sealed class HostSnapshot
 {
@@ -83,7 +94,8 @@ public sealed class HostSnapshot
     public string Partner { get; set; } = "";
     public string OperatorSid { get; set; } = "";
     public int Build { get; set; }
-    public int Role { get; set; }
+    // Zero is a real workstation role. Missing WMI data must not imply a role.
+    public int Role { get; set; } = -1;
     public int DomainControllers { get; set; }
     public int OpenFiles { get; set; }
     public int ActiveSessions { get; set; }
@@ -91,7 +103,7 @@ public sealed class HostSnapshot
     public bool Server { get; set; }
     public bool Admin { get; set; }
     public bool Cluster { get; set; }
-    public bool HyperV { get; set; }
+    public bool? HyperV { get; set; }
     public bool PendingRestart { get; set; }
     public bool Busy { get; set; }
     public bool ForcedRestart { get; set; }
@@ -141,6 +153,7 @@ public sealed class AppChange
 
 public sealed class PackageInfo
 {
+    public bool FromArchive { get; set; }
     public string CatalogVersion { get; set; } = "";
     public string Id { get; set; } = "";
     public string Version { get; set; } = "";

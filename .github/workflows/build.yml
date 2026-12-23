@@ -50,7 +50,7 @@ jobs:
             & .\tests\bin\Release\net462\ServerPatch.Tests.exe $culture $options
             if ($LASTEXITCODE -ne 0) { throw "Failed checks for $culture" }
           }
-      - name: Exercise the seven WinForms pages
+      - name: Exercise the eight WinForms pages
         shell: pwsh
         run: |
           dotnet build tests/DesktopSmoke -c Release
@@ -117,6 +117,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-2022, windows-2025]
+        scenario: [--desktop-install, --desktop-archive]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
@@ -127,13 +128,13 @@ jobs:
         with:
           dotnet-version: 8.0.x
       - run: dotnet build tests/ServerPatch.Tests.csproj -c Release
-      - name: Install, rediscover and upgrade WinMerge from the actual WinForms interface
+      - name: Install and upgrade WinMerge through WinForms
         shell: pwsh
         env:
           SPM_DISPOSABLE_DESKTOP: ${{ runner.environment }}
         run: |
-          & .\tests\bin\Release\net462\ServerPatch.Tests.exe --desktop-install spm.winmerge.x64.exe
-          if ($LASTEXITCODE -ne 0) { throw 'The desktop application installation did not complete.' }
+          & .\tests\bin\Release\net462\ServerPatch.Tests.exe ${{ matrix.scenario }} spm.winmerge.x64.exe
+          if ($LASTEXITCODE -ne 0) { throw 'The WinForms installation and upgrade did not complete.' }
 
   release:
     name: Publish the tested portable application

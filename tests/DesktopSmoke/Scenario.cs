@@ -15,6 +15,10 @@ internal sealed class Scenario : IConsoleService, IDisposable
     public bool Subscribed => changed != null;
     public int WindowsChecks { get; private set; }
     public int OnlineChecks { get; private set; }
+    public int ArchiveChecks { get; private set; }
+    public string[] Downloads { get; private set; } = Array.Empty<string>();
+    public bool InstallFromArchive { get; private set; }
+    private bool prepared;
     public string RequestedVariant { get; private set; }
     public bool CancelInstall { get; set; }
     public bool WindowsUnavailable { get; set; }
@@ -35,11 +39,13 @@ internal sealed class Scenario : IConsoleService, IDisposable
 
     public void Dispose() => changed = null;
 
-    public Task<HostSnapshot> InspectAsync() => Task.FromResult(new HostSnapshot
+    public HostSnapshot Server { get; } = new()
     {
-        Host = "TEST-SERVER", OS = "Windows Server", Server = true, Role = 3,
+        Host = "TEST-SERVER", OS = "Microsoft Windows Server 2022 Datacenter", Server = true, Role = 3, HyperV = false,
         Build = 20348, FreeBytes = 20L << 30, Source = "Windows Update"
-    });
+    };
+
+    public Task<HostSnapshot> InspectAsync() => Task.FromResult(Server);
 
     public Task<Settings> SettingsAsync() => Task.FromResult(new Settings());
 
@@ -77,30 +83,74 @@ internal sealed class Scenario : IConsoleService, IDisposable
         });
     }
 
-    public Task<List<AppInfo>> InstallableAsync() => Task.FromResult(new List<AppInfo>
+    private static AppInfo Example64() => new()
     {
-        new() { Name = "Esempio", PackageId = "example.x86", Architecture = "x86", Installer = "msi" },
-        new() { Name = "Esempio", PackageId = "example.x64", Architecture = "x64", Installer = "msi" }
-    });
+        Name = "Esempio", PackageId = "example.x64", Architecture = "x64", Installer = "msi", Locale = "it-IT"
+    };
 
-    public async Task<AppChange> FindInstallAsync(string variantId, CancellationToken token)
+    public Task<List<AppInfo>> InstallableAsync(bool fromArchive = false)
+    {
+        var choices = new List<AppInfo>();
+        if (!fromArchive) choices.Add(new AppInfo { Name = "Esempio", PackageId = "example.x86", Architecture = "x86", Installer = "msi" });
+        if (!fromArchive || prepared) choices.Add(Example64());
+        return Task.FromResult(choices);
+    }
+
+    public async Task<AppChange> FindInstallAsync(string variantId, CancellationToken token, bool fromArchive = false)
     {
         RequestedVariant = variantId;
+        InstallFromArchive = fromArchive;
         if (CancelInstall) throw new OperationCanceledException();
-        var variant = (await InstallableAsync()).Find(a => a.PackageId == variantId);
+        var variant = (await InstallableAsync(fromArchive)).Find(a => a.PackageId == variantId);
         return new AppChange
         {
             IsInstall = true, Before = variant,
-            Target = new PackageInfo { Id = variantId, Version = "8.2", Hash = new string('b', 64) }
+            Target = new PackageInfo { Id = variantId, Version = "8.2", Hash = new string('b', 64), FromArchive = fromArchive }
         };
     }
+
+    private static AppInfo Installed() => new()
+    {
+        Name = "Applicazione di prova", Version = "6.1", PackageId = "example", Architecture = "x86", Installer = "exe"
+    };
+
+    public Task<List<ArchiveRow>> ArchiveAsync() => Task.FromResult(new List<ArchiveRow>
+    {
+        new() { App = Installed(), Installed = "6.1", Version = "7.0", Status = "In archivio", CanDownload = true },
+        new() { App = Example64(), Version = prepared ? "8.2" : "", Status = prepared ? "In archivio" : "Da scaricare", CanDownload = true },
+        new() { App = new AppInfo { Name = "Manuale" }, Status = "Non disponibile" }
+    });
+
+    public Task<List<string>> DownloadArchiveAsync(string[] variantIds, IProgress<ProgressEvent> progress, CancellationToken token)
+    {
+        Downloads = variantIds;
+        if (Array.IndexOf(variantIds, "example.x64") >= 0) prepared = true;
+        return Task.FromResult(new List<string>(variantIds));
+    }
+
+    public Task<List<AppRow>> ArchivedAppsAsync(IProgress<ProgressEvent> progress, CancellationToken token)
+    {
+        ArchiveChecks++;
+        var app = Installed();
+        var offer = new AppChange
+        {
+            Before = app,
+            Target = new PackageInfo { Id = app.PackageId, Version = "7.0", FromArchive = true, Hash = new string('c', 64) }
+        };
+        return Task.FromResult(new List<AppRow> { new() { App = app, Offer = offer, Available = offer.Target.Version } });
+    }
+
+    public Task<string> ExportArchiveAsync(string path, IProgress<ProgressEvent> progress, CancellationToken token) =>
+        throw new NotSupportedException();
+    public Task<int> ImportArchiveAsync(string path, string hash, IProgress<ProgressEvent> progress, CancellationToken token) =>
+        throw new NotSupportedException();
 
     public Task<List<AppRow>> AppsAsync(IProgress<ProgressEvent> progress, CancellationToken token)
     {
         OnlineChecks++;
         if (AppsUnavailable)
             return Task.FromException<List<AppRow>>(new InvalidOperationException("Servizio del produttore non disponibile"));
-        var app = new AppInfo { Name = "Applicazione di prova", Version = "6.1", PackageId = "example" };
+        var app = Installed();
         var offer = new AppChange
         {
             Before = app,

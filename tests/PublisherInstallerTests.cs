@@ -64,6 +64,7 @@ internal static class PublisherInstallerTests
         var root = StoreDirectory.Create(Path.Combine(Path.GetTempPath(), "Publisher tests " + Guid.NewGuid().ToString("N")));
         try
         {
+            Archive(root);
             Exercise(root);
             if (Environment.OSVersion.Platform == PlatformID.Win32NT &&
                 Array.IndexOf(Environment.GetCommandLineArgs(), "--windows") >= 0)
@@ -107,6 +108,102 @@ internal static class PublisherInstallerTests
         };
         Check.Equal(37, InstallerProcess.Run(command), "Preserve the launcher's exit code");
         Check.True(done.WaitOne(0), "Wait for the child process even after the launcher exits");
+    }
+
+    private static void Archive(string root)
+    {
+        var image = File.ReadAllBytes(typeof(PublisherInstallerTests).Assembly.Location);
+        var target = new PackageInfo
+        {
+            Id = "spm.7zip.x64.exe", Version = "25.01", Hash = Hash(image), Source = Source, FileName = "installer.exe"
+        };
+        var app = new AppInfo { Name = "7-Zip", ProductId = "7zip", Installer = "exe", Architecture = "x64" };
+        var change = new AppChange { Before = app, Target = target };
+        var endpoint = new Endpoint { Reply = _ => Download(image) };
+        using var client = new HttpClient(endpoint);
+        var path = Path.Combine(root, "archive.part");
+        const long reserve = 10L << 30;
+        int admissions = 0, launches = 0, checks = 0, copies = 0;
+        Func<long> space = () => reserve;
+        var installer = new PublisherInstaller(root, client, (_, command) =>
+        {
+            launches++;
+            Check.Equal(1, admissions, "Archived installation must be admitted");
+            StoreDirectory.VerifyFile(command.FileName);
+            Check.Throws<IOException>(() => File.OpenWrite(command.FileName).Dispose(), "Archived copy stays locked");
+            return 0;
+        }, findProcesses: _ => Array.Empty<RunningProcess>(), availableBytes: file =>
+        {
+            Check.Equal(path, file, "Check the destination volume");
+            return space();
+        });
+
+        void Fetch(CancellationToken token = default) =>
+            installer.DownloadVerifiedAsync(app, target, path, 10, token).GetAwaiter().GetResult();
+        Check.Throws<OperationCanceledException>(() => Fetch(new CancellationToken(true)), "Cancel before contacting the publisher");
+        Check.Throws<IOException>(() => Fetch(), "Refuse a full disk before the HTTP request");
+        Check.Equal(0, endpoint.Calls, "No network work when the request cannot start");
+        space = () => reserve + image.Length - 1;
+        Check.Throws<IOException>(() => Fetch(), "Check the announced content length before staging");
+        Check.True(!File.Exists(path), "Insufficient space must not create an output file");
+
+        int probes = 0;
+        space = () => ++probes <= 2 ? reserve + image.Length : reserve;
+        Check.Throws<IOException>(() => Fetch(), "Refuse a chunk if space disappears during transfer");
+        Check.Equal(0L, new FileInfo(path).Length, "Check disk reserve before writing the chunk");
+        File.Delete(path);
+        space = () => reserve + image.Length;
+        using (var cancel = new CancellationTokenSource())
+        {
+            endpoint.Reply = _ => { cancel.Cancel(); return Download(image); };
+            Check.Throws<OperationCanceledException>(() => Fetch(cancel.Token), "Distinguish user cancellation from timeout");
+            Check.True(!File.Exists(path), "A cancelled response is never staged");
+        }
+
+        endpoint.Reply = _ => Download(image);
+        target.Hash = new string('0', 64);
+        Check.Throws<InvalidDataException>(() => Fetch(), "The archive download must match its trusted hash");
+        File.Delete(path);
+        target.Hash = Hash(image);
+        Fetch();
+        StoreDirectory.VerifyFile(path);
+        Check.Throws<IOException>(() => Fetch(), "Do not replace an existing file");
+        using (var staged = File.OpenRead(path))
+        {
+            staged.Position = staged.Length;
+            PublisherInstaller.Verify(staged, app.Installer, target.Hash);
+            Check.Throws<OperationCanceledException>(() => PublisherInstaller.Verify(staged, app.Installer, target.Hash,
+                new CancellationToken(true)), "Honour cancellation when checking archived content");
+        }
+
+        int requests = endpoint.Calls;
+        endpoint.Reply = _ => throw new Exception("No HTTP requests are allowed for archive installs");
+        ItemResult Apply(Action<string> copy) => installer.ApplyAsync(change, null, () => admissions++, () => checks++, copy)
+            .GetAwaiter().GetResult();
+        void Copy(string destination)
+        {
+            copies++;
+            using var source = File.OpenRead(path);
+            using var output = StoreDirectory.CreateFile(destination);
+            source.CopyTo(output);
+        }
+        Check.Throws<InvalidDataException>(() => Apply(Copy), "Online approval cannot select a local file");
+        target.FromArchive = true;
+        Check.Throws<InvalidDataException>(() => Apply(null), "Archive approval cannot start an online installation");
+        Check.Throws<InvalidDataException>(() => Fetch(), "Archive metadata cannot be downloaded as an online release");
+        Check.Equal(0, copies, "Reject a mismatch before invoking the copy callback");
+        Check.Throws<InvalidDataException>(() => Apply(destination =>
+        {
+            using var output = StoreDirectory.CreateFile(destination);
+            output.WriteByte(0);
+        }), "Re-hash the actual staged file after the copy");
+        Check.True(admissions == 0 && launches == 0 && checks == 0, "Reject tampering before the installation boundary");
+        var result = Apply(Copy);
+        Check.True(result.Success && copies == 1 && launches == 1 && checks == 1 && endpoint.Calls == requests,
+            "Install and verify a valid archived file exactly once without accessing the network");
+        Check.True(File.Exists(path) && Directory.GetFileSystemEntries(root).Length == 1,
+            "Clean the staged copy without removing the source");
+        File.Delete(path);
     }
 
     private static void Exercise(string root)

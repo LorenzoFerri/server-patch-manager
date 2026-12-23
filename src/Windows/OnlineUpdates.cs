@@ -19,6 +19,8 @@ namespace ServerPatch.Windows;
 public sealed class OnlineUpdates : IOnlineUpdates, IDisposable
 {
     private readonly HttpClient client;
+    private readonly PackageArchive archive;
+    public IApplicationArchive Archive => archive;
     private readonly IInventory inventory;
     private readonly PublisherInstaller installer;
     private readonly int build;
@@ -50,6 +52,7 @@ public sealed class OnlineUpdates : IOnlineUpdates, IDisposable
         };
         client.DefaultRequestHeaders.UserAgent.ParseAdd("ServerPatchManager/" + typeof(OnlineUpdates).Assembly.GetName().Version);
         installer = new PublisherInstaller(root, client);
+        archive = new PackageArchive(root, build, os64, LatestReleaseAsync, installer);
     }
 
     public void Dispose() => client.Dispose();
@@ -127,22 +130,23 @@ public sealed class OnlineUpdates : IOnlineUpdates, IDisposable
         catch (NotSupportedException) { return false; }
     }
 
-    public async Task<PackageInfo> FindAsync(AppInfo app, CancellationToken token)
+    public async Task<PackageInfo> FindAsync(AppInfo app, CancellationToken token) =>
+        (await FindReleaseAsync(app, app.Version == "" ? selectFirstInstall : Latest, token).ConfigureAwait(false)).Package;
+
+    // A portable archive records exactly the manifest used for selection. The destination
+    // will apply its own platform and installer rules to the same bytes without HTTP.
+    private Task<CatalogRelease> LatestReleaseAsync(AppInfo app, CancellationToken token) =>
+        FindReleaseAsync(app, Latest, token);
+
+    private async Task<CatalogRelease> FindReleaseAsync(AppInfo app,
+        Func<AppInfo, IReadOnlyList<string>, string> select, CancellationToken token)
     {
         var id = LookupId(app);
         var releases = await ReleasesAsync(app, id, token).ConfigureAwait(false);
         if (releases.Count == 0) throw new NotSupportedException("Nessuna versione stabile compatibile nel catalogo.");
-        if (app.ProductId == "jre8")
-        {
-            var release = Latest(app, releases);
-            var entries = await ReadInstallersAsync(app, id, release, token).ConfigureAwait(false);
-            return OracleJre.VersionInfo(app, release, entries);
-        }
         if (app.ProductId == "winrar")
-            return await WinRarReleaseAsync(app, id, releases, token).ConfigureAwait(false);
-        // A lab may select a prior release only when the product is absent.
-        // Upgrades always use the same selection as the shipped application.
-        var version = app.Version == "" ? selectFirstInstall(app, releases) : Latest(app, releases);
+            return await WinRarReleaseAsync(app, id, releases, select, token).ConfigureAwait(false);
+        var version = select(app, releases);
         if (!releases.Contains(version, StringComparer.Ordinal))
             throw new InvalidDataException("La versione selezionata non compare nel catalogo WinGet.");
         return await ResolveAsync(app, id, version, token).ConfigureAwait(false);
@@ -168,43 +172,45 @@ public sealed class OnlineUpdates : IOnlineUpdates, IDisposable
     // WinRAR publishes translations independently under one package ID.
     // Missing translations are not a release for that language. Any invalid manifest
     // or ambiguous match must still stop the lookup before it can select a file.
-    private async Task<PackageInfo> WinRarReleaseAsync(AppInfo app, string id, IReadOnlyList<string> releases,
-        CancellationToken token)
+    private async Task<CatalogRelease> WinRarReleaseAsync(AppInfo app, string id, IReadOnlyList<string> releases,
+        Func<AppInfo, IReadOnlyList<string>, string> select, CancellationToken token)
     {
-        var available = new List<PackageInfo>();
+        var available = new List<CatalogRelease>();
         foreach (var release in releases)
         {
-            var entries = await ReadInstallersAsync(app, id, release, token).ConfigureAwait(false);
+            var yaml = await ReadManifestAsync(app, id, release, token).ConfigureAwait(false);
+            var entries = InstallerManifest.Read(yaml, id, release);
             if (!entries.Any(entry => entry.InstallerLocale == app.Locale)) continue;
-            var package = OnlineRules.Select(app, release, build, os64, entries);
-            if (app.Version != "" || selectFirstInstall == Latest) return package;
+            var package = new CatalogRelease(OnlineRules.Select(app, release, build, os64, entries), yaml);
+            if (select == Latest) return package;
             available.Add(package);
             if (available.Count == 2) break;
         }
         if (available.Count == 0)
             throw new NotSupportedException("Nessuna versione di WinRAR disponibile nella lingua selezionata.");
-        var selected = selectFirstInstall(app, available.Select(p => p.CatalogVersion).ToArray());
-        return available.SingleOrDefault(p => p.CatalogVersion == selected)
+        var selected = select(app, available.Select(p => p.Package.CatalogVersion).ToArray());
+        return available.SingleOrDefault(p => p.Package.CatalogVersion == selected)
             ?? throw new InvalidDataException("Versione di WinRAR non disponibile nella lingua selezionata.");
     }
 
-    private async Task<PackageInfo> ResolveAsync(AppInfo app, string id, string version, CancellationToken token)
+    private async Task<CatalogRelease> ResolveAsync(AppInfo app, string id, string version, CancellationToken token)
     {
-        var entries = await ReadInstallersAsync(app, id, version, token).ConfigureAwait(false);
-        return OnlineRules.Select(app, version, build, os64, entries);
+        var yaml = await ReadManifestAsync(app, id, version, token).ConfigureAwait(false);
+        var entries = InstallerManifest.Read(yaml, id, version);
+        var package = app.ProductId == "jre8" ? OracleJre.VersionInfo(app, version, entries)
+            : OnlineRules.Select(app, version, build, os64, entries);
+        return new CatalogRelease(package, yaml);
     }
 
-    private async Task<List<InstallerManifest>> ReadInstallersAsync(AppInfo app, string id, string version, CancellationToken token)
+    private async Task<string> ReadManifestAsync(AppInfo app, string id, string version, CancellationToken token)
     {
         if (!OnlineRules.VersionInChannel(app, version))
             throw new InvalidDataException("La versione richiesta non appartiene al canale approvato.");
         var url = "https://raw.githubusercontent.com/microsoft/winget-pkgs/master/" + Folder(id) +
             "/" + version + "/" + Uri.EscapeDataString(id) + ".installer.yaml";
         var bytes = await ReadAsync(url, token).ConfigureAwait(false);
-        string yaml;
-        try { yaml = new UTF8Encoding(false, true).GetString(bytes); }
+        try { return new UTF8Encoding(false, true).GetString(bytes); }
         catch (DecoderFallbackException ex) { throw new InvalidDataException("Manifesto WinGet non valido.", ex); }
-        return InstallerManifest.Read(yaml, id, version);
     }
 
     internal void CheckInventory(AppChange change, bool installed)
@@ -238,12 +244,15 @@ public sealed class OnlineUpdates : IOnlineUpdates, IDisposable
             ApplicationCatalog.ValidateTarget(new Settings(), change);
         else if (string.IsNullOrEmpty(app.PackageId) || app.PackageId != target.Id ||
             !Versions.Valid(target.Version) || Versions.Compare(target.Version, app.Version) <= 0)
-            throw new InvalidOperationException("Aggiornamento online non valido.");
+            throw new InvalidOperationException("Aggiornamento non valido.");
         var id = OnlineRules.Identifier(app, build, os64);
         CheckInventory(change, false);
         // Re-resolve the exact approved release, never substitute the latest.
-        var approved = await ResolveAsync(app, id, target.CatalogVersion, token).ConfigureAwait(false);
-        if (approved.Source != target.Source || approved.Hash != target.Hash || approved.FileName != target.FileName ||
+        var approved = target.FromArchive
+            ? await archive.FindAsync(app, token).ConfigureAwait(false)
+            : (await ResolveAsync(app, id, target.CatalogVersion, token).ConfigureAwait(false)).Package;
+        if (approved.Id != target.Id || approved.CatalogVersion != target.CatalogVersion ||
+            approved.FromArchive != target.FromArchive || approved.Source != target.Source || approved.Hash != target.Hash || approved.FileName != target.FileName ||
             approved.Version != target.Version || approved.Notes != target.Notes)
             throw new InvalidDataException("Il pacchetto è cambiato. Esegui una nuova ricerca e verifica il piano.");
     }
@@ -257,6 +266,7 @@ public sealed class OnlineUpdates : IOnlineUpdates, IDisposable
         {
             CheckInventory(change, false);
             beforeInstall();
-        }, () => CheckInventory(change, true)).ConfigureAwait(false);
+        }, () => CheckInventory(change, true),
+            change.Target.FromArchive ? path => archive.CopyTo(change.Target, path) : null).ConfigureAwait(false);
     }
 }

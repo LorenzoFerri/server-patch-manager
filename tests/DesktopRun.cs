@@ -40,13 +40,37 @@ internal static class DesktopRun
     [DllImport("user32.dll")] private static extern IntPtr GetActiveWindow();
     [DllImport("user32.dll")] private static extern bool PostMessage(IntPtr hwnd, uint message, IntPtr w, IntPtr l);
 
-    internal static string Run(IConsoleService service, string variantId, Func<Task> completed, AppInfo baseline)
+    internal enum Scenario { Online, PrepareArchive, ArchiveUpgrade }
+
+    // Both windows in the archive case have their own session, watcher and controls.
+    // Keep one STA message loop alive across the handoff between them.
+    internal static string Run(Func<Task<string>> exercise)
     {
         Check.True(Thread.CurrentThread.GetApartmentState() == ApartmentState.STA, "Desktop test requires STA.");
         Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
         using var context = new ApplicationContext();
+        using var dispatcher = new Control();
+        dispatcher.CreateControl();
+        Exception failure = null;
+        string verifiedTarget = null;
+        dispatcher.BeginInvoke(new Action(async () =>
+        {
+            try { verifiedTarget = await exercise(); }
+            catch (Exception error) { failure = error; }
+            finally { context.ExitThread(); }
+        }));
+        Application.Run(context);
+        if (failure != null) throw failure;
+        Check.True(Versions.Valid(verifiedTarget), "Desktop message loop ended before verification.");
+        return verifiedTarget;
+    }
+
+    internal static async Task<string> ExerciseAsync(IConsoleService service, string variantId, Func<Task> completed,
+        AppInfo baseline, Scenario scenario = Scenario.Online)
+    {
+        bool archived = scenario == Scenario.ArchiveUpgrade;
         using var host = new Panel { Width = 1280, Height = 820 };
         host.CreateControl();
         using var form = new MainWindow(service)
@@ -57,7 +81,6 @@ internal static class DesktopRun
         Exception failure = null;
         string expectedLine = null;
         bool accepted = false;
-        string verifiedTarget = null;
 
         void OnModal(object sender, EventArgs e)
         {
@@ -71,7 +94,7 @@ internal static class DesktopRun
                     const uint close = 0x0010;
                     var handle = GetActiveWindow();
                     if (handle == IntPtr.Zero || !PostMessage(handle, close, IntPtr.Zero, IntPtr.Zero))
-                        context.ExitThread();
+                        Application.ExitThread();
                     return;
                 }
                 try
@@ -80,8 +103,9 @@ internal static class DesktopRun
                         "Unexpected confirmation dialog.");
                     var document = Visible<TextBox>(dialog).Single(t => t.ReadOnly && t.Multiline).Lines;
                     Check.True(document.Contains(expectedLine) && document.Contains("Riavvio    Non autorizzato") &&
+                        document.Contains(archived ? "Origine    Archivio locale" : "Origine    WinGet online") &&
                         document.Contains("Applicazioni    1    Aggiornamenti Windows    0    Risultati    0"),
-                        "Refusing an unexpected target, restart or additional update.");
+                        "Refusing an unexpected target, source, restart or additional update.");
                     accepted = true;
                     Click(dialog, "Installa ora senza riavviare");
                 }
@@ -123,7 +147,8 @@ internal static class DesktopRun
             var checks = Visible<CheckBox>(form).ToList();
             Check.True(!checks.Any(c => c.Checked), "Consent was carried over from another action.");
             checks.Single(c => c.Text == "Ho verificato il backup e la possibilità di ripristinare il server.").Checked = true;
-            if (server.HyperV)
+            Check.True(server.HyperV.HasValue, "Windows could not confirm Hyper-V status.");
+            if (server.HyperV == true)
             {
                 Check.True(server.Guests.Count == 0, "This lab requires an empty runner.");
                 checks.Single(c => c.Text == "Autorizzo l’intervento su questo host Hyper-V.").Checked = true;
@@ -150,6 +175,7 @@ internal static class DesktopRun
             var outcome = saved.Results.Single();
             Check.True(change.IsInstall == (from == "") && change.Before.PackageId == variantId &&
                 change.Before.Version == from && change.Target.Id == variantId && change.Target.Version == to &&
+                change.Target.FromArchive == archived &&
                 outcome.Id == variantId && outcome.Success && !outcome.RequiredReview && Versions.Same(outcome.Version, to),
                 "Persisted outcome differs from the approved application change.");
         }
@@ -175,18 +201,33 @@ internal static class DesktopRun
         {
             await Command(form.Show, initial: true);
             string installed = baseline == null ? await FirstInstall() : baseline.Version;
+            if (scenario == Scenario.PrepareArchive)
+            {
+                await Command(() => Click(form, "Archivio"));
+                var packages = Visible<DataGridView>(form).Single();
+                var choice = packages.Rows.Cast<DataGridViewRow>().Single(r => (r.Tag as ArchiveRow)?.App.PackageId == variantId);
+                var selected = (ArchiveRow)choice.Tag;
+                Check.True(selected.CanDownload && selected.Version == "" && Versions.Same(installed, selected.Installed),
+                    "Expected the installed variant and an empty archive.");
+                choice.Cells[0].Value = true;
+                await Command(() => Click(form, "Scarica selezionati"));
+                Console.WriteLine("Archive download  " + Visible<TextBox>(form)
+                    .Single(t => t.AccessibleName == "Esito operazione archivio").Text);
+                return installed;
+            }
             Click(form, "Applicazioni");
-            await Command(() => Click(form, "Cerca online"));
+            await Command(() => Click(form, archived ? "Cerca in archivio" : "Cerca online"));
             var grid = Visible<DataGridView>(form).Single();
             var row = grid.Rows.Cast<DataGridViewRow>().Single(r => (r.Tag as AppRow)?.App.PackageId == variantId);
             var item = (AppRow)row.Tag;
             Check.True(!row.Cells[0].ReadOnly && !item.LookupFailed && item.Offer?.IsInstall == false &&
-                item.Offer.Target.Id == variantId && Versions.Same(item.App.Version, installed) &&
+                item.Offer.Target.Id == variantId && item.Offer.Target.FromArchive == archived &&
+                Versions.Same(item.App.Version, installed) &&
                 (baseline == null || item.App.Key == baseline.Key) &&
                 Versions.Compare(item.Offer.Target.Version, item.App.Version) > 0,
-                $"Expected a newer WinGet offer for {variantId} {installed}. {item.Status}");
+                $"Expected a newer offer for {variantId} {installed}. {item.Status}");
             var target = item.Offer.Target.Version;
-            if (baseline != null) Console.WriteLine($"WinGet {variantId} · {installed} -> {target}");
+            if (baseline != null) Console.WriteLine($"{(archived ? "Archive" : "WinGet")} {variantId} · {installed} -> {target}");
             row.Cells[0].Value = true;
             Click(form, "Rivedi piano");
             await Submit(item.App.Version, target, item.App.Advanced);
@@ -194,19 +235,7 @@ internal static class DesktopRun
         }
 
         Application.EnterThreadModal += OnModal;
-        try
-        {
-            host.BeginInvoke(new Action(async () =>
-            {
-                try { verifiedTarget = await Exercise(); }
-                catch (Exception error) { failure = error; }
-                finally { context.ExitThread(); }
-            }));
-            Application.Run(context);
-        }
+        try { return await Exercise(); }
         finally { Application.EnterThreadModal -= OnModal; }
-        if (failure != null) throw failure;
-        Check.True(Versions.Valid(verifiedTarget), "Desktop message loop ended before verification.");
-        return verifiedTarget;
     }
 }

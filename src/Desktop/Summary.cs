@@ -10,6 +10,22 @@ namespace ServerPatch.Desktop;
 // The underlying policy values and product identifiers must survive review unchanged.
 internal static class Italian
 {
+    public static string DomainRole(int role) => role switch
+    {
+        0 or 1 => "Postazione di lavoro",
+        2 => "Server autonomo",
+        3 => "Server membro del dominio",
+        4 or 5 => "Controller di dominio",
+        _ => "Ruolo non verificato"
+    };
+
+    public static string HostRoles(HostSnapshot host) => DomainRole(host.Role) + (host.HyperV switch
+    {
+        true => " · Host Hyper-V",
+        false => "",
+        _ => " · Stato di Hyper-V non verificato"
+    });
+
     public static string RuleActionName(RuleAction action) => action switch
     {
         RuleAction.Confirm => "Conferma versione",
@@ -53,12 +69,16 @@ internal static class Summary
         $"{item.Target.Id}    {(item.IsInstall ? "Versione " : item.Before.Version + " → ")}{item.Target.Version}\n" +
         (item.Before.ProductId == "putty" && !item.IsInstall
             ? "Il pacchetto MSI di PuTTY sostituirà la versione installata della stessa architettura.\n" : "") +
-        $"Indirizzo di download    {item.Target.Source}\nSHA-256    {item.Target.Hash}\n";
+        (item.Target.FromArchive
+            ? $"Origine    Archivio locale\nIndirizzo originale    {item.Target.Source}\n"
+            : $"Origine    WinGet online\nIndirizzo di download    {item.Target.Source}\n") +
+        $"SHA-256    {item.Target.Hash}\n";
 
     public static string Session(Job job)
     {
         var b = new StringBuilder();
         b.AppendLine($"{job.Host}    {job.Baseline.OS}    {job.Baseline.Zone}");
+        b.AppendLine(Italian.HostRoles(job.Baseline));
         b.AppendLine($"{job.Id}    {PhaseName(job.Phase)}    {job.Status}");
         if (job.StartedUtc > 0)
             b.AppendLine($"Inizio    {When(job.StartedUtc)}    Fine    {When(job.EndedUtc)}    Durata    {Elapsed(job)}");

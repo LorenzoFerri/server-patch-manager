@@ -22,6 +22,7 @@ internal static class HostTests
         SessionQueries();
         OpenNetworkFiles();
         VirtualMachines();
+        ServerRoles();
         ControllerChecks();
         Coordination();
         UpdateConfiguration();
@@ -174,6 +175,33 @@ internal static class HostTests
         Check.True(!HostDomain.CurrentReplica(0, now.AddDays(-1), now), "Stale replica");
         Check.True(!HostDomain.CurrentReplica(0, now.AddMinutes(6), now), "Replica timestamp beyond clock skew");
         Check.True(!HostDomain.CurrentReplica(5, now.AddMinutes(-1), now), "Failure since last successful replication");
+    }
+
+    private static void ServerRoles()
+    {
+        var unverified = new HostSnapshot();
+        Check.True(unverified.Role < 0 && !unverified.HyperV.HasValue, "Unconfirmed roles must remain unknown");
+        foreach (var role in new[] { 4, 5 })
+        {
+            Check.True(WindowsHost.RoleMatches(2, role), "Windows identifies a domain controller");
+            var host = new HostSnapshot { Role = role, Server = true };
+            int calls = 0;
+            host.HyperV = WindowsHost.ConfirmHyperV(false, false, false, () => calls++);
+            Check.True(host.Role == role && host.HyperV == false && calls == 0,
+                "Controller without a local VM manager must not require host consent");
+            host.HyperV = WindowsHost.ConfirmHyperV(true, true, true, () => calls++);
+            Check.True(host.Role == role && host.HyperV == true && calls == 1,
+                "Domain and virtualization roles can coexist");
+            host.HyperV = null;
+            WindowsHost.Probe(host.Issues, "Hyper-V", () =>
+                host.HyperV = WindowsHost.ConfirmHyperV(true, true, true, () => throw new InvalidDataException()));
+            Check.True(host.Role == role && host.HyperV == null && host.Issues.Count == 1,
+                "An incomplete local inventory cannot claim a Hyper-V host or hide the controller");
+        }
+        Check.Throws<InvalidOperationException>(() => WindowsHost.ConfirmHyperV(true, false, false, () => { }),
+            "A leftover VMMS key is not a host");
+        Check.Throws<InvalidOperationException>(() => WindowsHost.ConfirmHyperV(true, true, false, () => { }),
+            "A stopped VMMS cannot confirm local VM state");
     }
 
     private static void Coordination()

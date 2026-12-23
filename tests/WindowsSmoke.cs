@@ -15,6 +15,9 @@ internal static class WindowsSmoke
         foreach (var issue in snapshot.Issues) Console.WriteLine(issue.Split('(').First());
         Check.True(snapshot.Server && snapshot.Admin && snapshot.Build > 0 && snapshot.BootId.Length > 0,
             "Read the native server identity under the Windows runner account");
+        Check.True(snapshot.OS.Length > 0 && !snapshot.OS.Contains("(SKU ") &&
+            snapshot.Role is >= 2 and <= 5 && snapshot.HyperV.HasValue,
+            "Windows must supply a product caption and independent domain and Hyper-V role checks");
         Check.True(snapshot.RunningServices.Count > 0 && snapshot.Zone.Length > 0 && snapshot.FreeBytes > 0,
             "Read service names, zone and system volume");
         Console.WriteLine($"Restart checks: interactive {snapshot.ActiveSessions}, disconnected RDP {snapshot.DisconnectedRdp}, SMB files {snapshot.OpenFiles}");

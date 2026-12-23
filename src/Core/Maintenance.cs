@@ -14,7 +14,7 @@ public sealed class Maintenance
     private readonly IReadiness readiness;
     private readonly IScheduler scheduler;
     private readonly IUpdates updates;
-    private readonly IOnlineUpdates onlineUpdates;
+    private readonly IApplicationInstaller installer;
     private readonly IInventory inventory;
     private readonly JobJournal journal;
     private PlanReview review;
@@ -23,7 +23,7 @@ public sealed class Maintenance
 
     public Maintenance(IStore store, IClock clock, IHost host, IReadiness readiness,
         IScheduler scheduler, IUpdates updates,
-        IInventory inventory, JobJournal journal, IOnlineUpdates onlineUpdates)
+        IInventory inventory, JobJournal journal, IApplicationInstaller installer)
     {
         this.store = store;
         this.clock = clock;
@@ -31,7 +31,7 @@ public sealed class Maintenance
         this.readiness = readiness;
         this.scheduler = scheduler;
         this.updates = updates;
-        this.onlineUpdates = onlineUpdates;
+        this.installer = installer;
         this.inventory = inventory;
         this.journal = journal;
     }
@@ -88,7 +88,7 @@ public sealed class Maintenance
         foreach (var change in job.Apps)
         {
             ApplicationCatalog.ValidateTarget(settings, change);
-            await onlineUpdates.ValidateAsync(change, CancellationToken.None).ConfigureAwait(false);
+            await installer.ValidateAsync(change, CancellationToken.None).ConfigureAwait(false);
         }
         if (job.Updates.Count != 0) updates.Validate(job.Updates);
     }
@@ -191,7 +191,7 @@ public sealed class Maintenance
             foreach (var change in job.Apps)
             {
                 Guard(job);
-                var result = await onlineUpdates.ApplyAsync(change, Progress, BeforeInstall).ConfigureAwait(false);
+                var result = await installer.ApplyAsync(change, Progress, BeforeInstall).ConfigureAwait(false);
                 Capture(result);
                 Require(result.Success && !result.RequiredReview, "Manutenzione delle applicazioni interrotta. Controlla l’esito dell’installazione.");
                 if (job.RestartNeeded || host.Inspect().PendingRestart)

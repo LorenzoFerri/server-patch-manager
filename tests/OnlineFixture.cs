@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Net.Http;
+using System.Security.Cryptography;
 using System.Security.Principal;
 using System.Threading;
 using System.Threading.Tasks;
@@ -84,11 +86,14 @@ internal static class OnlineFixture
     {
         bool upgradeExisting = mode == "--desktop-upgrade-existing";
         bool legacyVm = mode == "--desktop-lab-2008";
-        bool desktop = upgradeExisting || legacyVm || mode == "--desktop-install";
+        bool archive = mode == "--desktop-archive";
+        bool desktop = upgradeExisting || legacyVm || archive || mode == "--desktop-install";
         bool currentOnly = mode == "--online-current";
         AssertDisposable(desktop, legacyVm, variant);
         if (upgradeExisting)
             Check.Equal("spm.googlechrome.x64.msi", variant, "Only the lab image's Chrome installation may be upgraded");
+        if (archive)
+            Check.Equal("spm.winmerge.x64.exe", variant, "Only WinMerge x64 may run the archive lab.");
         AppSession.ConfigureTransport();
         var item = Products.Catalog().Single(app => app.PackageId == variant);
         var store = new FileStore(StoreDirectory.OpenMachine());
@@ -139,7 +144,8 @@ internal static class OnlineFixture
                 if (!upgradeExisting)
                     Check.True(service.InstallableAsync().GetAwaiter().GetResult().Any(a => a.PackageId == variant),
                         "This variant is unavailable for fresh installation.");
-                approved = DesktopRun.Run(service, variant, () => session.Maintenance.Completion, baseline);
+                approved = DesktopRun.Run(() => archive ? ArchiveAsync(session, inventory, variant) :
+                    DesktopRun.ExerciseAsync(service, variant, () => session.Maintenance.Completion, baseline));
             }
             else
             {
@@ -151,8 +157,65 @@ internal static class OnlineFixture
             if (desktop) Check.True(Versions.Same(approved, verified.Version), "The approved update is missing from inventory.");
             string result = upgradeExisting ? $"upgraded preinstalled {baseline.Version} to" :
                 currentOnly ? "installed current version" : "installed and upgraded to";
-            Console.WriteLine($"PASS Online {variant} · {result} {verified.Version}");
+            Console.WriteLine($"PASS {(archive ? "Archive" : "Online")} {variant} · {result} {verified.Version}");
         }
+    }
+
+    private sealed class DenyHttp : HttpMessageHandler
+    {
+        internal int Attempts;
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            Interlocked.Increment(ref Attempts);
+            throw new InvalidOperationException("Unexpected catalog or publisher request during the archive test.");
+        }
+    }
+
+    private static async Task<string> ArchiveAsync(AppSession source, WindowsInventory inventory, string variant)
+    {
+        IConsoleService service = source.Service;
+        var previous = await DesktopRun.ExerciseAsync(service, variant, () => source.Maintenance.Completion,
+            null, DesktopRun.Scenario.PrepareArchive);
+        var baseline = inventory.Read().Single(a => !a.PerUser && a.PackageId == variant);
+        Check.True(Versions.Same(previous, baseline.Version), "Archive preparation must not change the installed version.");
+
+        var lab = StoreDirectory.Create(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+            "SPMLab-" + Guid.NewGuid().ToString("N")));
+        var free = new DriveInfo(Path.GetPathRoot(lab)).AvailableFreeSpace;
+        int reserve = (await service.SettingsAsync()).ReserveGb;
+        Console.WriteLine($"Archive drive available GiB {free >> 30}, reserve GiB {reserve}.");
+        Check.True(free > ((long)reserve << 30), "Insufficient space for the archive lab.");
+        var token = CancellationToken.None;
+        var downloaded = (await service.ArchiveAsync()).Single(r => r.Version != "");
+        Check.True(downloaded.App.PackageId == variant && Versions.Compare(downloaded.Version, previous) > 0,
+            "Expected only the selected variant and a newer package.");
+        var zip = Path.Combine(lab, "Applications.zip");
+        var digest = await service.ExportArchiveAsync(zip, null, token);
+        using (var sha = SHA256.Create())
+        using (var stream = File.OpenRead(zip))
+            Check.True(string.Equals(digest, BitConverter.ToString(sha.ComputeHash(stream)).Replace("-", ""),
+                StringComparison.OrdinalIgnoreCase), "Exported ZIP digest does not match its contents.");
+        Console.WriteLine($"Archive export  {variant} {downloaded.Version} · ZIP SHA-256 {digest}");
+
+        // Start with separate protected storage and refuse even attempted package HTTP requests.
+        var destination = new FileStore(Path.Combine(lab, "Target"));
+        var offline = new DenyHttp();
+        using var packages = new OnlineUpdates(inventory, destination.Root, offline, Environment.OSVersion.Version.Build,
+            Environment.Is64BitOperatingSystem);
+        using var target = new AppSession(destination, inventory, packages);
+        Check.True(!(await target.Service.ArchiveAsync()).Any(r => r.Version != "") && !destination.History().Any(),
+            "The receiving store must be empty before import.");
+        Check.Equal(1, await target.Service.ImportArchiveAsync(zip, digest, null, token), "Expected one imported package");
+        File.Delete(zip);
+        var imported = (await target.Service.ArchiveAsync()).Single(r => r.Version != "");
+        Check.True(imported.App.PackageId == variant && imported.Version == downloaded.Version &&
+            Versions.Same(imported.Installed, previous), "Import changed the selection or the installed version.");
+        var approved = await DesktopRun.ExerciseAsync(target.Service, variant, () => target.Maintenance.Completion,
+            baseline, DesktopRun.Scenario.ArchiveUpgrade);
+        Check.Equal(imported.Version, approved, "The UI applied a different version from the imported package");
+        Check.Equal(0, offline.Attempts, "Archive import, search and upgrade must not contact package servers");
+        Console.WriteLine("Archive import, UI search and verified upgrade completed with zero package HTTP requests.");
+        return approved;
     }
 
     private static async Task CheckContainerAsync(IConsoleService service, IInventory inventory, IOnlineUpdates online, string variant, bool currentOnly)

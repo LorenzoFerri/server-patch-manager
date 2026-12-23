@@ -22,6 +22,7 @@ internal sealed class Inventory
     private readonly Button add;
     private string windowsResult, appsResult;
     private bool windowsFailed, appsFailed;
+    private bool archiveResults, installFromArchive;
     public string ScanSummary => string.Join(Environment.NewLine,
         new[] { windowsResult, appsResult }.Where(text => !string.IsNullOrEmpty(text)));
     public bool Incomplete => windowsFailed || appsFailed;
@@ -55,7 +56,9 @@ internal sealed class Inventory
             window.Command("Riprendi aggiornamenti", () => Rule(RuleAction.Resume)));
         inventory = Ui.Layout(Apps, Ui.Row(
             window.Command("Cerca online", () => Discover(), true, true),
-            window.Command("Installa applicazione…", ChooseApplication),
+            SearchArchiveButton(),
+            window.Command("Installa applicazione…", () => ChooseApplication(false)),
+            InstallFromArchiveButton(),
             Ui.Button("Seleziona standard visibili", () => Apps.CheckVisible(Standard)),
             Ui.Button("Deseleziona tutto", Apps.UncheckAll), Ui.Button("Dettagli", AppDetail),
             Ui.Button("Rivedi piano", () => window.ShowPage(Page.Plan))), policies);
@@ -100,12 +103,36 @@ internal sealed class Inventory
     public void Clear()
     {
         CloseInstaller();
-        policies.Visible = true;
-        windowsResult = appsResult = null;
-        windowsFailed = appsFailed = false;
-        Apps.LoadRows(Array.Empty<AppRow>());
+        ClearApplications();
+        windowsResult = null;
+        windowsFailed = false;
         Patches.LoadRows(Array.Empty<Patch>());
     }
+
+    private void ClearApplications()
+    {
+        policies.Visible = true;
+        appsResult = null;
+        appsFailed = archiveResults = false;
+        Apps.LoadRows(Array.Empty<AppRow>());
+    }
+
+    public void ArchiveChanged()
+    {
+        if (archiveResults) ClearApplications();
+    }
+
+    public Button SearchArchiveButton() => window.Command("Cerca in archivio", () =>
+    {
+        if (window.CurrentPage != Page.Applications) window.ShowPage(Page.Applications);
+        return Discover(fromArchive: true);
+    }, cancellable: true);
+
+    public Button InstallFromArchiveButton() => window.Command("Installa da archivio…", () =>
+    {
+        if (window.CurrentPage != Page.Applications) window.ShowPage(Page.Applications);
+        return ChooseApplication(true);
+    });
 
     private void CloseInstaller()
     {
@@ -113,14 +140,17 @@ internal sealed class Inventory
         inventory.Visible = true;
     }
 
-    private async Task ChooseApplication()
+    private async Task ChooseApplication(bool fromArchive)
     {
-        var choices = await window.Service.InstallableAsync();
+        var choices = await window.Service.InstallableAsync(fromArchive);
+        installFromArchive = fromArchive;
         variants.DataSource = choices;
         variants.Enabled = choices.Count > 0;
         if (choices.Count > 0) variants.SelectedIndex = 0;
-        instruction.Text = choices.Count == 0 ? "Nessuna applicazione disponibile per questo server."
-            : "Scegli una variante. Verifica la versione e autorizza l’installazione nel piano.";
+        string source = fromArchive ? "Archivio locale" : "WinGet online";
+        instruction.Text = source + "  ·  " + (choices.Count == 0
+            ? "Nessuna applicazione disponibile per questo server."
+            : "Scegli una variante e verifica la versione nel piano.");
         replace.Checked = false;
         bool conflict = Apps.Selected.Count > 0 || Patches.Selected.Count > 0;
         replace.Visible = choices.Count > 0 && conflict;
@@ -132,9 +162,10 @@ internal sealed class Inventory
     private async Task AddInstall()
     {
         if (variants.SelectedItem is not AppInfo variant) return;
-        var change = await window.Service.FindInstallAsync(variant.PackageId, window.Token);
+        var change = await window.Service.FindInstallAsync(variant.PackageId, window.Token, installFromArchive);
         window.Token.ThrowIfCancellationRequested();
-        if (!change.IsInstall || change.Before.PackageId != variant.PackageId || change.Target.Id != variant.PackageId)
+        if (!change.IsInstall || change.Before.PackageId != variant.PackageId || change.Target.Id != variant.PackageId ||
+            change.Target.FromArchive != installFromArchive)
             throw new InvalidOperationException("La proposta ricevuta non corrisponde all’applicazione scelta.");
 
         // Only replace an existing selection after the user agreed and lookup succeeded.
@@ -142,9 +173,11 @@ internal sealed class Inventory
         Apps.ClearFilter();
         Patches.ClearFilter();
         policies.Visible = false;
-        appsResult = $"Nuova installazione    {change.Before.Name}    {change.Target.Version}    {change.Before.Architecture}";
+        archiveResults = change.Target.FromArchive;
+        string status = archiveResults ? "Nuova installazione da archivio" : "Nuova installazione";
+        appsResult = $"{status}    {change.Before.Name}    {change.Target.Version}    {change.Before.Architecture}";
         Apps.LoadRows(new[] { new AppRow { App = change.Before, Available = change.Target.Version,
-            Status = "Nuova installazione", Offer = change } });
+            Status = status, Offer = change } });
         Apps.CheckVisible(_ => true);
         window.ShowPage(Page.Plan);
     }
@@ -185,14 +218,17 @@ internal sealed class Inventory
         windowsResult = $"Windows Update    Installabili {eligible} (di cui SQL o esclusivi {separate})    Bloccati {patches.Count - eligible}";
     }
 
-    private async Task Discover(bool combined = false)
+    private async Task Discover(bool combined = false, bool fromArchive = false)
     {
-        policies.Visible = true;
-        appsResult = null;
-        appsFailed = false;
-        Apps.LoadRows(Array.Empty<AppRow>());
+        ClearApplications();
+        archiveResults = fromArchive;
         List<AppRow> rows;
-        try { rows = await window.Service.AppsAsync(window.Progress, window.Token); }
+        try
+        {
+            rows = fromArchive
+                ? await window.Service.ArchivedAppsAsync(window.Progress, window.Token)
+                : await window.Service.AppsAsync(window.Progress, window.Token);
+        }
         catch (Exception ex) when (combined && ex is not OutOfMemoryException)
         {
             appsFailed = true;
@@ -203,7 +239,8 @@ internal sealed class Inventory
         int failed = rows.Count(r => r.LookupFailed);
         appsFailed = failed > 0;
         var offered = rows.Where(r => r.Offer != null && !r.LookupFailed).ToList();
-        appsResult = $"Applicazioni    Disponibili {offered.Count} (di cui avanzati {offered.Count(r => r.App.Advanced)})    App rilevate {rows.Count}";
+        string source = fromArchive ? "Archivio locale" : "WinGet online";
+        appsResult = $"Applicazioni ({source})    Disponibili {offered.Count} (di cui avanzati {offered.Count(r => r.App.Advanced)})    App rilevate {rows.Count}";
         if (appsFailed) appsResult += $"\nRicerche non riuscite    {failed}. Vedi i dettagli in Applicazioni.";
     }
 
@@ -224,7 +261,7 @@ internal sealed class Inventory
         if (!Dialogs.Review(window, $"{label} · {app.Name}",
             $"{message}\n\nPacchetto    {app.PackageId}\nVersione installata    {app.Version}", label)) return;
         await window.Service.SetPolicyAsync(app, action);
-        await Discover();
+        await Discover(fromArchive: archiveResults);
     }
 
     private void AppDetail()
@@ -241,6 +278,7 @@ internal sealed class Inventory
             if (!string.IsNullOrWhiteSpace(value)) details.Add($"{label}    {value}");
         }
         Field("Produttore", a.Publisher);
+        if (row.Offer == null) Field("Ricerca", archiveResults ? "Archivio locale" : "WinGet online");
         Field("Versione installata", a.Version);
         Field("Versione disponibile", row.Available);
         Field("Versione confermata", row.Good);

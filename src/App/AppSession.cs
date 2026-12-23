@@ -33,7 +33,7 @@ internal sealed class AppSession : IDisposable
         backup = new AcronisBackup(clock);
         var logs = new SessionLogs(clock);
         var inspection = new ServerInspection(clock, host, inventory, updates, backup, journal);
-        var library = new SoftwareLibrary(store, new ApplicationCatalog(inventory, online), journal);
+        var library = new SoftwareLibrary(store, inventory, online, online.Archive, journal);
         Service = new ConsoleService(inspection, library, Maintenance, store, reports, logs, logs);
     }
 

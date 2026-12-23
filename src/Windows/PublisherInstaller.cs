@@ -18,23 +18,26 @@ namespace ServerPatch.Windows;
 // the installer type and silent switches. The injected HTTP handler never auto-redirects.
 internal sealed class PublisherInstaller
 {
-    private const long MaxBytes = 1L << 30;
+    internal const long MaxBytes = 1L << 30;
     private readonly string root;
     private readonly HttpClient client;
     private readonly Func<string, ProcessStartInfo, int> run;
     private readonly Func<RunningProcess?> everythingService;
     private readonly Func<string, RunningProcess[]> findProcesses;
+    private readonly Func<string, long> availableBytes;
 
     internal PublisherInstaller(string root, HttpClient client) : this(root, client, Execute) { }
 
     internal PublisherInstaller(string root, HttpClient client, Func<string, ProcessStartInfo, int> run,
-        Func<RunningProcess?> everythingService = null, Func<string, RunningProcess[]> findProcesses = null)
+        Func<RunningProcess?> everythingService = null, Func<string, RunningProcess[]> findProcesses = null,
+        Func<string, long> availableBytes = null)
     {
         this.root = root;
         this.client = client;
         this.run = run;
         this.everythingService = everythingService ?? EverythingService;
         this.findProcesses = findProcesses ?? FindProcesses;
+        this.availableBytes = availableBytes ?? (path => new DriveInfo(Path.GetPathRoot(path)).AvailableFreeSpace);
     }
 
     internal readonly struct RunningProcess
@@ -95,15 +98,36 @@ internal sealed class PublisherInstaller
         return matched;
     }
 
+    private static void ValidateInstaller(AppInfo app, PackageInfo target, bool fromArchive)
+    {
+        if (target.FromArchive != fromArchive || app.Installer is not ("exe" or "msi") ||
+            target.FileName != "installer." + app.Installer || target.Hash?.Length != 64 || !target.Hash.All(Uri.IsHexDigit))
+            throw new InvalidDataException("I dati del programma di installazione approvato non sono validi.");
+    }
+
+    // The caller owns the private staging directory and discards the file on failure.
+    internal async Task DownloadVerifiedAsync(AppInfo app, PackageInfo target, string path, int reserveGb, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        ValidateInstaller(app, target, false);
+        if (reserveGb is < 10 or > 9999) throw new ArgumentOutOfRangeException(nameof(reserveGb));
+        path = Path.GetFullPath(path);
+        var directory = Directory.GetParent(path) ?? throw new InvalidDataException("Percorso dell’archivio non valido.");
+        StoreDirectory.CheckParents(directory);
+        StoreDirectory.VerifyDirectory(directory.FullName);
+        await DownloadAsync(app, target.Source, path, (long)reserveGb << 30, token).ConfigureAwait(false);
+        StoreDirectory.VerifyFile(path);
+        using var file = File.OpenRead(path);
+        Verify(file, app.Installer, target.Hash, token);
+    }
+
     internal async Task<ItemResult> ApplyAsync(AppChange change, Action<ProgressEvent> progress, Action beforeInstall,
-        Action verifyInstalled)
+        Action verifyInstalled, Action<string> copyArchived = null)
     {
         if (verifyInstalled == null) throw new ArgumentNullException(nameof(verifyInstalled));
         var app = change.Before;
         var target = change.Target;
-        if (app.Installer is not ("exe" or "msi") || target.FileName != "installer." + app.Installer ||
-            target.Hash?.Length != 64 || !target.Hash.All(Uri.IsHexDigit))
-            throw new InvalidDataException("I dati del programma di installazione approvato non sono validi.");
+        ValidateInstaller(app, target, copyArchived != null);
         var result = new ItemResult { Id = target.Id, Name = app.Name, Version = target.Version };
         StoreDirectory.VerifyDirectory(root);
         var directory = StoreDirectory.Create(Path.Combine(root, "Installer-" + Guid.NewGuid().ToString("N")));
@@ -113,19 +137,12 @@ internal sealed class PublisherInstaller
         try
         {
             var command = Command(app, path);
-            progress?.Invoke(new ProgressEvent { Stage = "Download", Message = $"{app.Name} {target.Version}" });
-            try
+            progress?.Invoke(new ProgressEvent
             {
-                await DownloadAsync(app, new Uri(target.Source, UriKind.Absolute), path).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException error)
-            {
-                throw new IOException("Tempo scaduto durante il download dal sito del produttore.", error);
-            }
-            catch (HttpRequestException error)
-            {
-                throw new IOException("Connessione al sito del produttore non riuscita. Verifica rete, proxy e TLS.", error);
-            }
+                Stage = target.FromArchive ? "Archivio" : "Download", Message = $"{app.Name} {target.Version}"
+            });
+            if (copyArchived != null) copyArchived(path);
+            else await DownloadAsync(app, target.Source, path, 0, CancellationToken.None).ConfigureAwait(false);
             StoreDirectory.VerifyFile(path);
             // Deny writes and replacement from verification through installer exit.
             using (var file = File.OpenRead(path))
@@ -207,15 +224,41 @@ internal sealed class PublisherInstaller
         }
     }
 
-    private async Task DownloadAsync(AppInfo app, Uri url, string path)
+    private async Task DownloadAsync(AppInfo app, string source, string path, long reserve, CancellationToken token)
     {
+        // ResponseHeadersRead only applies the HTTP client's timeout through receipt of headers.
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+        deadline.CancelAfter(TimeSpan.FromMinutes(15));
+        try
+        {
+            await TransferAsync(app, new Uri(source, UriKind.Absolute), path, reserve, deadline.Token).ConfigureAwait(false);
+        }
+        catch (Exception error) when (error is OperationCanceledException or HttpRequestException or IOException or ObjectDisposedException)
+        {
+            // Disposing a response to interrupt a blocked read can surface as an I/O error.
+            token.ThrowIfCancellationRequested();
+            if (deadline.IsCancellationRequested || error is OperationCanceledException)
+                throw new IOException("Tempo scaduto durante il download dal sito del produttore.", error);
+            if (error is HttpRequestException)
+                throw new IOException("Connessione al sito del produttore non riuscita. Verifica rete, proxy e TLS.", error);
+            throw;
+        }
+    }
+
+    private async Task TransferAsync(AppInfo app, Uri url, string path, long reserve, CancellationToken token)
+    {
+        void RequireSpace(long bytes)
+        {
+            if (reserve > 0 && availableBytes(path) < reserve + bytes)
+                throw new IOException("Spazio insufficiente per il download senza intaccare la riserva del disco.");
+        }
+
         var headers = client.DefaultRequestHeaders;
         if (headers.Authorization != null || headers.ProxyAuthorization != null || headers.Contains("Cookie"))
             throw new InvalidOperationException("Il download dal sito del produttore richiede una connessione HTTPS senza credenziali né cookie.");
 
-        // ResponseHeadersRead only applies the HTTP client's timeout through receipt of headers.
-        using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(15));
-        var token = deadline.Token;
+        token.ThrowIfCancellationRequested();
+        RequireSpace(1);
         for (int redirects = 0; redirects <= 5; redirects++)
         {
             if (!OnlineRules.AllowedUri(app, url, redirects != 0))
@@ -232,6 +275,8 @@ internal sealed class PublisherInstaller
                 throw new IOException($"Download dal sito del produttore non riuscito (HTTP {(int)response.StatusCode}).");
             var length = response.Content.Headers.ContentLength;
             if (length is <= 0 or > MaxBytes) throw new InvalidDataException("La dimensione del programma di installazione non è valida.");
+            token.ThrowIfCancellationRequested();
+            RequireSpace(length ?? 1);
             using var abort = token.Register(response.Dispose);
             using var input = await response.Content.ReadAsStreamAsync().ConfigureAwait(false);
             using var output = StoreDirectory.CreateFile(path);
@@ -240,6 +285,8 @@ internal sealed class PublisherInstaller
             while ((count = await input.ReadAsync(buffer, 0, buffer.Length, token).ConfigureAwait(false)) != 0)
             {
                 if (output.Position + count > MaxBytes) throw new InvalidDataException("Il programma di installazione supera il limite di 1 GiB.");
+                token.ThrowIfCancellationRequested();
+                RequireSpace(count);
                 output.Write(buffer, 0, count);
             }
             token.ThrowIfCancellationRequested();
@@ -254,10 +301,23 @@ internal sealed class PublisherInstaller
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     private static extern uint MsiVerifyPackageW(string path);
 
-    private static void Verify(FileStream file, string kind, string expected)
+    internal static void Verify(FileStream file, string kind, string expected, CancellationToken token = default)
     {
+        token.ThrowIfCancellationRequested();
+        if (kind is not ("exe" or "msi") || file.Length is <= 0 or > MaxBytes)
+            throw new InvalidDataException("Il formato o la dimensione del programma di installazione non sono validi.");
+        file.Position = 0;
         using var sha = SHA256.Create();
-        var digest = BitConverter.ToString(sha.ComputeHash(file)).Replace("-", "");
+        var buffer = new byte[65536];
+        int count;
+        while ((count = file.Read(buffer, 0, buffer.Length)) != 0)
+        {
+            token.ThrowIfCancellationRequested();
+            sha.TransformBlock(buffer, 0, count, buffer, 0);
+        }
+        sha.TransformFinalBlock(Array.Empty<byte>(), 0, 0);
+        token.ThrowIfCancellationRequested();
+        var digest = BitConverter.ToString(sha.Hash).Replace("-", "");
         if (!string.Equals(digest, expected, StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("L’impronta SHA-256 del programma di installazione non corrisponde a quella approvata.");
         if (kind == "msi")

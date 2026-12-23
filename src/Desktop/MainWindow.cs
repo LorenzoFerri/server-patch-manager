@@ -8,7 +8,7 @@ using ServerPatch.Core;
 
 namespace ServerPatch.Desktop;
 
-internal enum Page { Server, Windows, Applications, Plan, History, Logs, Diagnostics }
+internal enum Page { Server, Windows, Applications, Archive, Plan, History, Logs, Diagnostics }
 
 public sealed class MainWindow : Form
 {
@@ -28,6 +28,7 @@ public sealed class MainWindow : Form
         Dock = DockStyle.Right, Width = 150, Visible = false };
     private readonly Button stop;
     private readonly Overview overview;
+    private readonly SoftwareArchive archive;
     private readonly MaintenancePlan plan;
     private IDisposable watcher;
     private CancellationTokenSource operation;
@@ -60,12 +61,14 @@ public sealed class MainWindow : Form
         brand.Padding = new Padding(16, 18, 0, 18);
 
         Selection = new Inventory(this);
+        archive = new SoftwareArchive(this);
         Sessions = new Sessions(this);
         plan = new MaintenancePlan(this);
         overview = new Overview(this);
         Add(Page.Server, "Server", "Cerca gli aggiornamenti di Windows e delle applicazioni, poi verifica la selezione.", overview.Content);
         Add(Page.Windows, "Windows Update", "Scegli le patch disponibili dalla sorgente configurata sul server.", Selection.Windows);
         Add(Page.Applications, "Applicazioni", "Cerca aggiornamenti o prepara una nuova installazione. In Dettagli trovi origine e SHA-256.", Selection.Applications);
+        Add(Page.Archive, "Archivio", "Prepara i pacchetti anche per le applicazioni assenti. Il download non avvia l’installazione.", archive.Content);
         Add(Page.Plan, "Piano di intervento", "Modifica le scelte in Windows Update e Applicazioni. I filtri conservano le spunte.", plan.Content);
         Add(Page.History, "Sessioni", "Seleziona un intervento per controllarne l’avanzamento, l’esito e i rapporti.", Sessions.History);
         Add(Page.Logs, "Registri", "Consulta il registro della sessione o le operazioni di manutenzione di Windows.", Sessions.Logs);
@@ -114,7 +117,7 @@ public sealed class MainWindow : Form
                 else
                 {
                     await Sessions.Open(jobId);
-                    Configure(await Service.SettingsAsync());
+                    Configure(await Service.SettingsAsync(), await Service.InspectAsync());
                 }
             });
         };
@@ -186,6 +189,7 @@ public sealed class MainWindow : Form
         ShowPage(page);
         if (page == Page.Server)
             await Run("Lettura dei dati del server", overview.Loaded ? overview.LoadNotice : overview.Refresh);
+        if (page == Page.Archive) await Run("Lettura dell’archivio", archive.Refresh);
         if (page == Page.History || page == Page.Logs) await Run("Caricamento delle sessioni", Sessions.Refresh);
     }
 
@@ -204,9 +208,9 @@ public sealed class MainWindow : Form
         ShowGuide();
     }
 
-    internal void Configure(Settings profile)
+    internal void Configure(Settings profile, HostSnapshot host)
     {
-        plan.Configure(profile);
+        plan.Configure(profile, host);
         Selection.Clear();
     }
 

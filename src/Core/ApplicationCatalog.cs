@@ -16,18 +16,22 @@ public sealed class ApplicationCatalog
     private const string JavaNotice = "Solo confronto con WinGet. Prima di aggiornare JRE 8 verifica la licenza Oracle, le applicazioni dipendenti e la rimozione della versione precedente.";
     private static readonly Dictionary<string, AppInfo> Variants = Products.Catalog().ToDictionary(v => v.PackageId, Id);
     private readonly IInventory inventory;
-    private readonly IOnlineUpdates onlineUpdates;
+    private readonly IPackageSource source;
+    private readonly bool archived;
 
-    public ApplicationCatalog(IInventory inventory, IOnlineUpdates onlineUpdates)
+    public ApplicationCatalog(IInventory inventory, IPackageSource source)
     {
         this.inventory = inventory;
-        this.onlineUpdates = onlineUpdates;
+        this.source = source;
+        archived = source is IApplicationArchive;
     }
 
     public List<AppInfo> Installable()
     {
         var installed = inventory.Read();
-        return Products.Catalog().Where(variant => !variant.LocalOnly && variant.ProductId != "jre8" && onlineUpdates.Supports(variant) &&
+        var versions = (source as IApplicationArchive)?.VersionsByVariant();
+        return Products.Catalog().Where(variant => !variant.LocalOnly && variant.ProductId != "jre8" &&
+            (archived ? versions.ContainsKey(variant.PackageId) : source.Supports(variant)) &&
             !installed.Any(item => Products.Conflicts(variant, item))).ToList();
     }
 
@@ -48,9 +52,10 @@ public sealed class ApplicationCatalog
                 "Il profilo attivo esclude o sospende questa applicazione.");
             RequireAbsent(app, inventory.Read());
             token.ThrowIfCancellationRequested();
-            var target = await onlineUpdates.FindAsync(app, token).ConfigureAwait(false);
+            var target = await source.FindAsync(app, token).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
-            Safety.Require(target != null && target.Id == variantId, "La risposta del catalogo non corrisponde alla selezione.");
+            Safety.Require(target != null && target.Id == variantId && target.FromArchive == archived,
+                "La risposta del catalogo non corrisponde alla selezione.");
             var offer = new AppChange { IsInstall = true, Before = app, Target = target };
             ValidateTarget(settings, offer);
             return offer;
@@ -77,7 +82,8 @@ public sealed class ApplicationCatalog
             var app = row.App;
             progress?.Report(new ProgressEvent
             {
-                Stage = "Aggiornamenti online", Message = app.Name, Percent = 100 * position++ / eligible.Count
+                Stage = archived ? "Ricerca in archivio" : "Aggiornamenti online",
+                Message = app.Name, Percent = 100 * position++ / eligible.Count
             });
             if (app.LocalOnly)
             {
@@ -91,7 +97,7 @@ public sealed class ApplicationCatalog
             }
 
             // Keep local and policy results, but stop asking a throttled catalog during this scan.
-            if (rateLimit != null && onlineUpdates.Supports(app))
+            if (rateLimit != null && source.Supports(app))
             {
                 row.Status = "Ricerca sospesa. " + rateLimit;
                 row.LookupFailed = true;
@@ -100,8 +106,10 @@ public sealed class ApplicationCatalog
             PackageInfo target;
             try
             {
-                target = await onlineUpdates.FindAsync(app, token).ConfigureAwait(false)
+                target = await source.FindAsync(app, token).ConfigureAwait(false)
                     ?? throw new InvalidDataException("Risposta del catalogo incompleta.");
+                if (target.FromArchive != archived)
+                    throw new InvalidDataException("L’origine del pacchetto è diversa da quella richiesta.");
                 if (app.ProductId == "jre8")
                 {
                     if (target.Id != app.PackageId || !Products.SupportsVersion(app.ProductId, target.Version) ||
@@ -135,14 +143,14 @@ public sealed class ApplicationCatalog
             {
                 ValidateTarget(settings, offer);
                 row.Offer = offer;
-                row.Status = app.Advanced
-                    ? "Aggiornamento del produttore. Serve l’approvazione esplicita."
-                    : "Aggiornamento del produttore disponibile.";
+                row.Status = archived ? "Aggiornamento disponibile in archivio." : "Aggiornamento del produttore disponibile.";
+                if (app.Advanced) row.Status += " Serve l’approvazione esplicita.";
             }
             catch (InvalidOperationException ex) { row.Status = ex.Message; }
         }
         token.ThrowIfCancellationRequested();
-        progress?.Report(new ProgressEvent { Stage = "Applicazioni", Message = "Ricerca online completata", Percent = 100 });
+        progress?.Report(new ProgressEvent { Stage = "Applicazioni",
+            Message = archived ? "Ricerca in archivio completata" : "Ricerca online completata", Percent = 100 });
         return rows;
     }, token);
 
@@ -191,7 +199,7 @@ public sealed class ApplicationCatalog
             Versions.Valid(target.CatalogVersion) && target.FileName == "installer." + app.Installer &&
             Uri.TryCreate(target.Source, UriKind.Absolute, out var url) && url.Scheme == Uri.UriSchemeHttps &&
             url.IsDefaultPort && url.HostNameType == UriHostNameType.Dns && url.UserInfo == "" && url.Fragment == "",
-            "Il programma di installazione selezionato online non è valido.");
+            "Il programma di installazione selezionato non è valido.");
     }
 
     public void SetPolicy(Settings settings, AppInfo app, RuleAction action)

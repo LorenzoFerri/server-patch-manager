@@ -164,7 +164,9 @@ internal sealed class ActionGuide : Panel
         Page.Applications => new[]
         {
             new Entry("Cerca online", "Confronta le versioni con WinGet. Per Oracle JRE 8 mostra solo la versione. Per PDFCreator e VMware Tools consulta Dettagli."),
+            SearchArchive(),
             new Entry("Installa applicazione…", "Scegli un’applicazione da installare sul server. Il programma cerca la versione online."),
+            InstallFromArchive(),
             new Entry("Aggiungi al piano", "Prepara la nuova installazione da sola. Se ci sono altre selezioni, conferma la sostituzione."),
             new Entry("Annulla", "Torna alle applicazioni senza modificare la selezione."),
             new Entry("Seleziona standard visibili", "Seleziona le proposte standard visibili. Le operazioni avanzate richiedono una scelta esplicita."),
@@ -174,6 +176,15 @@ internal sealed class ActionGuide : Panel
             new Entry("Conferma versione", "Registra la versione installata come verificata e riattiva gli aggiornamenti."),
             new Entry("Sospendi versione", "Blocca la versione segnalata e sospende gli aggiornamenti del prodotto. La versione installata rimane sul server."),
             new Entry("Riprendi aggiornamenti", "Riattiva la ricerca delle versioni ammesse dal profilo.")
+        },
+        Page.Archive => new[]
+        {
+            new Entry("Scarica selezionati", "Cerca su WinGet e salva i pacchetti spuntati, anche quelli nascosti dal filtro. Puoi preparare varianti assenti dal server."),
+            new Entry("Aggiorna archivio", "Cerca online le ultime versioni di tutti i pacchetti già archiviati, indipendentemente dal filtro e dalle spunte."),
+            new Entry("Esporta archivio…", "Crea un nuovo ZIP con l’intero archivio. Comunica l’impronta SHA-256 tramite un canale sicuro e separato."),
+            new Entry("Importa archivio…", "Verifica lo ZIP con l’impronta SHA-256 ricevuta separatamente da una fonte fidata, poi importa i pacchetti."),
+            SearchArchive(),
+            InstallFromArchive()
         },
         Page.Plan => new[]
         {
@@ -202,4 +213,10 @@ internal sealed class ActionGuide : Panel
         },
         _ => throw new ArgumentOutOfRangeException(nameof(page))
     };
+
+    private static Entry SearchArchive() => new("Cerca in archivio",
+        "Confronta le applicazioni installate con i soli pacchetti locali. Sostituisce i risultati e le spunte delle applicazioni.");
+
+    private static Entry InstallFromArchive() => new("Installa da archivio…",
+        "Scegli una variante già archiviata per installare un’applicazione assente. Verifica e autorizza l’operazione nel piano.");
 }

@@ -11,6 +11,8 @@ internal sealed class MaintenancePlan
     private readonly MainWindow window;
     private readonly Label counts = Ui.Heading("");
     private readonly Label summary = Ui.Caption("");
+    private readonly Label roles = Ui.Caption("");
+    private bool rolesVerified;
     private readonly Button authorize;
     private readonly CheckBox schedule = Ui.Check("Pianifica intervento");
     private readonly CheckBox restart = Ui.Check("Consenti un riavvio se necessario");
@@ -42,12 +44,14 @@ internal sealed class MaintenancePlan
         this.window = window;
         summary.AccessibleName = "Riepilogo aggiornamenti";
         summary.MaximumSize = new System.Drawing.Size(500, 0);
+        roles.AccessibleName = "Ruoli del server";
+        roles.MaximumSize = new System.Drawing.Size(500, 0);
         var approvals = Ui.Stack(
             counts, summary, Ui.Heading("Intervento in ora locale del server"), schedule,
             Ui.Row(Ui.Caption("Inizio"), start, Ui.Caption("Fine"), end),
             Ui.Row(restart, reboot), early,
             Ui.Heading("Autorizzazioni dell’operatore"), backup, sql, advanced,
-            Ui.Heading("Autorizzazioni per questo server"), rdp, hv, guests, hvRestart, domain, single, coordinate);
+            Ui.Heading("Autorizzazioni per questo server"), roles, rdp, hv, guests, hvRestart, domain, single, coordinate);
         authorize = window.Command("Verifica e autorizza…", () => Review(true), true);
         Content = Ui.Layout(approvals, null, Ui.Row(
             window.Command("Anteprima", () => Review(false)), authorize,
@@ -61,8 +65,16 @@ internal sealed class MaintenancePlan
         Reset();
     }
 
-    public void Configure(Settings profile)
+    public void Configure(Settings profile, HostSnapshot host)
     {
+        rolesVerified = host.Role is >= 2 and <= 5 && host.HyperV.HasValue;
+        roles.Text = Italian.HostRoles(host) + (rolesVerified ? "" : ". Verifica i dati nella pagina Server.");
+        roles.ForeColor = rolesVerified ? Ui.Muted : Ui.Warning;
+        rdp.Visible = host.Role == 3 && host.HyperV == false;
+        hv.Visible = guests.Visible = hvRestart.Visible = host.HyperV == true;
+        domain.Visible = host.Role is 4 or 5;
+        single.Visible = host.Role is 4 or 5 && host.DomainControllers == 1;
+        coordinate.Visible = host.Role is 4 or 5 && host.DomainControllers > 1;
         start.Value = Timing.NextStart(profile, DateTime.Now);
         reboot.Value = start.Value.AddMinutes(profile.RestartAfterMinutes);
         end.Value = start.Value.AddMinutes(profile.WindowMinutes);
@@ -84,7 +96,7 @@ internal sealed class MaintenancePlan
         var apps = window.Selection.Apps.Selected;
         var patches = window.Selection.Patches.Selected;
         if (apps.Any(r => r.Offer.IsInstall)) schedule.Checked = false;
-        authorize.Enabled = patches.Count + apps.Count > 0;
+        authorize.Enabled = rolesVerified && patches.Count + apps.Count > 0;
         counts.Text = $"Selezione    Windows Update {patches.Count}    /    Applicazioni {apps.Count}";
         sql.Visible = patches.Any(p => p.Sql);
         advanced.Visible = apps.Any(r => r.App.Advanced);

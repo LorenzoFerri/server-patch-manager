@@ -51,9 +51,18 @@ public sealed class ConsoleService : IConsoleService
     public Task CancelAsync(string id) => Task.Run(() => maintenance.Cancel(id));
     public Task RecoverAsync(string id) => Task.Run(() => maintenance.Recover(id));
 
-    public Task<List<AppInfo>> InstallableAsync() => library.InstallableAsync();
-    public Task<AppChange> FindInstallAsync(string variantId, CancellationToken token) =>
-        library.FindInstallAsync(variantId, token);
+    public Task<List<AppInfo>> InstallableAsync(bool fromArchive = false) => library.InstallableAsync(fromArchive);
+    public Task<AppChange> FindInstallAsync(string variantId, CancellationToken token, bool fromArchive = false) =>
+        library.FindInstallAsync(variantId, token, fromArchive);
+    public Task<List<ArchiveRow>> ArchiveAsync() => library.ArchiveAsync();
+    public Task<List<string>> DownloadArchiveAsync(string[] variantIds, IProgress<ProgressEvent> progress, CancellationToken token) =>
+        library.DownloadArchiveAsync(variantIds, progress, token);
+    public Task<string> ExportArchiveAsync(string path, IProgress<ProgressEvent> progress, CancellationToken token) =>
+        library.ExportArchiveAsync(path, progress, token);
+    public Task<int> ImportArchiveAsync(string path, string hash, IProgress<ProgressEvent> progress, CancellationToken token) =>
+        library.ImportArchiveAsync(path, hash, progress, token);
+    public Task<List<AppRow>> ArchivedAppsAsync(IProgress<ProgressEvent> progress, CancellationToken token) =>
+        library.AppsAsync(progress, token, true);
     public Task<List<AppRow>> AppsAsync(IProgress<ProgressEvent> progress, CancellationToken token) =>
         library.AppsAsync(progress, token);
     public Task<Settings> SettingsAsync() => library.SettingsAsync();

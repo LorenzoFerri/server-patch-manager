@@ -481,7 +481,7 @@ internal static class MaintenanceTests
         public void Dispose() => Directory.Delete(Store.Root, true);
         public Maintenance Manager() => new(store: Store, clock: this, host: this, readiness: this,
             scheduler: this, updates: this, inventory: this,
-            journal: new JobJournal(Store, this, this), onlineUpdates: this);
+            journal: new JobJournal(Store, this, this), installer: this);
 
         public Job Draft(bool scheduled = false) => new()
         {
@@ -539,7 +539,7 @@ internal static class MaintenanceTests
         private HostSnapshot Snapshot() => new()
         {
             Host = "node", Server = true, Admin = true, OS = "Windows Server", Build = this.Build,
-            Role = Controller ? 4 : 3, FreeBytes = 48L << 30, Zone = "UTC",
+            Role = Controller ? 4 : 3, HyperV = false, FreeBytes = 48L << 30, Zone = "UTC",
             Source = "9482f4b4-e343-43b6-b170-9a65bc822c77",
             OperatorSid = "S-1-5-21-100-200-300-1001",
             BootId = rebooted ? "2025-02-03T11:01:00.0000000Z" : "2025-01-01T09:00:00.0000000Z",

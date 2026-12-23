@@ -74,6 +74,12 @@ internal static class Program
         }
 
         DataGridView Grid() => Visible(form).OfType<DataGridView>().Single();
+        void CheckGridSpace()
+        {
+            var grid = Grid();
+            int minHeight = grid.ColumnHeadersHeight + grid.Rows[0].Height + SystemInformation.HorizontalScrollBarHeight;
+            Check(grid.Height >= minHeight, $"Clipped first row of {grid.AccessibleName} ({grid.Height} < {minHeight}).");
+        }
         TextBox Filter() => Visible(form).OfType<TextBox>().Single(t => t.AccessibleName == "Filtra righe");
         string Output() => Visible(form).OfType<TextBox>().Single(t => t.ReadOnly && t.Multiline).Text;
         bool HiddenSelection() => Visible(form).OfType<Label>().Any(l => l.Text.EndsWith("Nascoste 1", StringComparison.Ordinal));
@@ -98,7 +104,7 @@ internal static class Program
         }
 
         Check(scenario.Subscribed && form.Text.Contains("TEST-SERVER"), "Server inspection did not complete.");
-        Check(Visible(form).OfType<Button>().Count(b => b.Dock == DockStyle.Top) == 7,
+        Check(Visible(form).OfType<Button>().Count(b => b.Dock == DockStyle.Top) == 8,
             "Unexpected navigation pages.");
         VerifyGuide();
         if (size.Width == 1280 && Environment.GetEnvironmentVariable("SERVERPATCH_PREVIEW") is string preview)
@@ -140,6 +146,7 @@ internal static class Program
         Click("Cerca online");
         Check(scenario.OnlineChecks == 1 && Grid().RowCount == 3 && Grid().Rows[1].Cells[0].ReadOnly,
             "Direct search should show all applications and prevent selecting an unavailable update.");
+        CheckGridSpace();
         Click("Seleziona standard visibili");
         Filter().Text = "Altra";
         Check(HiddenSelection(), "The hidden application was lost.");
@@ -258,6 +265,105 @@ internal static class Program
         Click("Installa applicazione…");
         Click("Aggiungi al piano");
         Check(Summary().Contains("Nuova installazione"), "Could not install with a fresh selection.");
+        ExerciseArchive();
+
+        void ExerciseArchive()
+        {
+            int online = scenario.OnlineChecks;
+            Click("Archivio");
+            VerifyGuide();
+            Check(Grid().AccessibleName == "Archivio delle applicazioni" && Grid().RowCount == 3 &&
+                Grid().Rows[0].Cells[5].Value.Equals("6.1") && Grid().Rows[0].Cells[6].Value.Equals("7.0") &&
+                Grid().Rows[2].Cells[0].ReadOnly, "Archive failed to load installed and restricted variants.");
+            Filter().Text = "it-IT";
+            var absent = Grid().Rows[0];
+            Check(Grid().RowCount == 1 && absent.Cells[2].Value.Equals("x64") && absent.Cells[3].Value.Equals("MSI") &&
+                absent.Cells[5].Value.Equals("Assente") && !absent.Cells[0].ReadOnly, "Absent variant cannot be prepared.");
+            absent.Cells[0].Value = true;
+            Filter().Text = "x86";
+            Check(HiddenSelection(), "The hidden archive selection was lost.");
+            Click("Scarica selezionati");
+            VerifyGuide();
+            CheckGridSpace();
+            Check(scenario.Downloads.SequenceEqual(new[] { "example.x64" }) && Output().Contains("example.x64"),
+                "Download ignored a hidden selected variant.");
+            Click("Aggiorna archivio");
+            Check(scenario.Downloads.SequenceEqual(new[] { "example", "example.x64" }) && Grid().RowCount == 1,
+                "Updating the archive must include all archived variants, regardless of active filter.");
+            Filter().Clear();
+            Check(Grid().Rows[1].Cells[6].Value.Equals("8.2"), "The archive was not refreshed after download.");
+            Click("Piano di intervento");
+            Click("Anteprima");
+            Check(scenario.Draft.Apps.Single().IsInstall && !scenario.Draft.Apps.Single().Target.FromArchive,
+                "Preparing the archive changed the online plan.");
+
+            Click("Archivio");
+            Click("Cerca in archivio");
+            Check(scenario.ArchiveChecks == 1 && Grid().RowCount == 1 && Grid().Rows[0].Cells[3].Value.Equals("7.0"),
+                "The shortcut failed to find the archived offer.");
+            Click("Seleziona standard visibili");
+            Click("Rivedi piano");
+            Check(Summary().Contains("Archivio locale"), "The update summary is missing its source.");
+            Click("Anteprima");
+            var update = scenario.Draft.Apps.Single();
+            Check(update.Target.FromArchive && !update.IsInstall && update.Target.Version == "7.0",
+                "The plan used the wrong update source.");
+            Click("Applicazioni");
+            Click("Installa da archivio…");
+            VerifyGuide();
+            var choices = Visible(form).OfType<ComboBox>().Single();
+            Check(choices.Items.Count == 1 && choices.SelectedValue.Equals("example.x64"),
+                "The chooser offered a variant missing from the archive.");
+            Click("Annulla");
+            Click("Cerca in archivio");
+            Click("Archivio");
+            Click("Installa da archivio…");
+            Click("Aggiungi al piano");
+            Check(Summary().Contains("Nuova installazione da archivio"), "Missing installation source.");
+            Click("Anteprima");
+            var install = scenario.Draft.Apps.Single();
+            Check(install.IsInstall && install.Target.FromArchive && scenario.InstallFromArchive &&
+                scenario.RequestedVariant == "example.x64" && scenario.ArchiveChecks == 2 && scenario.OnlineChecks == online,
+                "Archive selection unexpectedly contacted the online catalog.");
+
+            Click("Archivio");
+            Click("Aggiorna archivio");
+            Click("Piano di intervento");
+            Click("Anteprima");
+            Check(scenario.Draft.Apps.Count == 0, "Refreshing the archive retained a stale archive selection.");
+        }
+
+        void CheckRoles(int role, bool? hyperV, string expectedRole)
+        {
+            scenario.Server.Role = role;
+            scenario.Server.HyperV = hyperV;
+            Click("Server");
+            Click("Aggiorna dati");
+            string Property(string name) => (string)Grid().Rows.Cast<DataGridViewRow>()
+                .Single(row => name.Equals(row.Cells[0].Value)).Cells[1].Value;
+            Check(Property("Sistema operativo") == "Microsoft Windows Server 2022 Datacenter",
+                "Display the Windows product name without SKU numbers.");
+            Check(Property("Ruolo nel dominio") == expectedRole &&
+                Property("Host Hyper-V") == (hyperV.HasValue ? DisplayText.YesNo(hyperV.Value) : "Dato non disponibile"),
+                "The server roles are independent.");
+            Click("Piano di intervento");
+            var boxes = Visible(form).OfType<CheckBox>().Select(c => c.Text).ToList();
+            Check(boxes.Contains("Autorizzo l’intervento su questo host Hyper-V.") == (hyperV == true) &&
+                boxes.Contains("Autorizzo il riavvio del controller di dominio.") == (role is 4 or 5),
+                "Server-specific authorizations must correspond to the detected roles.");
+            var roles = Visible(form).OfType<Label>().Single(l => l.AccessibleName == "Ruoli del server").Text;
+            Check(roles.StartsWith(expectedRole, StringComparison.Ordinal), "The plan lost the domain role.");
+        }
+        CheckRoles(3, true, "Server membro del dominio");
+        CheckRoles(4, false, "Controller di dominio");
+        CheckRoles(5, true, "Controller di dominio");
+        CheckRoles(4, null, "Controller di dominio");
+        CheckRoles(-1, false, "Ruolo non verificato");
+        Click("Applicazioni");
+        Click("Installa applicazione…");
+        Click("Aggiungi al piano");
+        Check(!Visible(form).OfType<Button>().Single(b => b.Text == "Verifica e autorizza…").Enabled,
+            "Unknown roles must block authorization even with a selected application.");
         form.Close();
         Check(!scenario.Subscribed, "Window did not release its watcher.");
         Console.WriteLine($"Passed desktop smoke test at {size.Width} x {size.Height}.");

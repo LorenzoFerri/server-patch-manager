@@ -27,7 +27,7 @@ internal sealed class Overview
             Value = value switch
             {
                 bool flag => DisplayText.YesNo(flag),
-                -1 or "unknown" => "Dato non disponibile",
+                null or -1 or "unknown" => "Dato non disponibile",
                 _ => Convert.ToString(value)
             };
         }
@@ -72,19 +72,12 @@ internal sealed class Overview
         rows.AddRange(host.Notes.Select(s => new Fact("Nota", s)));
         rows.AddRange(new Fact[]
         {
-            new("Sistema operativo", $"{host.OS}  /  build {host.Build}"),
-            new("Ruolo", host.Role switch
-            {
-                0 or 1 => "Postazione di lavoro",
-                2 => "Server autonomo",
-                3 => "Server membro del dominio",
-                4 or 5 => "Controller di dominio",
-                _ => $"Sconosciuto ({host.Role})"
-            }),
-            new("Cluster", host.Cluster), new("Hyper-V", host.HyperV),
+            new("Sistema operativo", host.OS.Length > 0 ? host.OS : null),
+            new("Ruolo nel dominio", Italian.DomainRole(host.Role)),
+            new("Host Hyper-V", host.HyperV), new("Cluster", host.Cluster),
             new("Disco di sistema", $"{host.FreeBytes / 1073741824d:N1} GiB liberi   /   riserva minima di {settings.ReserveGb} GiB"),
             new("Identificativo di avvio", host.BootId), new("Fuso orario", host.Zone), new("Origine Windows Update", host.Source),
-            new("Aggiornamenti app", "Catalogo WinGet e download diretto dai produttori"),
+            new("Aggiornamenti app", "Catalogo WinGet oppure archivio locale"),
             new("Riavvio in sospeso", host.PendingRestart), new("Riavvio forzato da criterio", host.ForcedRestart),
             new("Installazione in corso", host.Busy), new("Sessioni attive", host.ActiveSessions),
             new("Sessioni RDP disconnesse", host.DisconnectedRdp), new("File SMB aperti", host.OpenFiles),
@@ -93,12 +86,14 @@ internal sealed class Overview
         });
         if (host.Role is 4 or 5) rows.AddRange(new Fact[]
         {
-            new("Dominio", host.Domain), new("Dominio integro", host.DomainHealthy),
-            new("Controller di dominio", host.DomainControllers), new("PDC", host.Pdc), new("Controller partner", host.Partner)
+            new("Dominio", host.Domain.Length > 0 ? host.Domain : null),
+            new("Stato del dominio", host.DomainHealthy ? "Verificato" : "Da verificare"),
+            new("Controller di dominio", host.DomainControllers > 0 ? host.DomainControllers : -1),
+            new("PDC", host.Pdc.Length > 0 ? host.Pdc : null), new("Controller partner", host.Partner)
         });
         rows.AddRange(host.Guests.Select(g => new Fact(g.Name, Summary.Guest(g))));
         facts.LoadRows(rows);
-        window.Configure(settings);
+        window.Configure(settings, host);
         await LoadNotice();
     }
 

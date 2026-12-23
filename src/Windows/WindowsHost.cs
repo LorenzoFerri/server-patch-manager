@@ -49,7 +49,6 @@ public sealed class WindowsHost : IHost
 
         // Failed checks that apply only to a restart keep the explicit unknown sentinel.
         if (host.Role >= 4) Probe(host.Notes, "Stato del dominio", () => HostDomain.Inspect(host));
-        if (host.HyperV) Probe(host.Issues, "Hyper-V", () => ReadGuests(host));
         Probe(host.Notes, "File aperti tramite SMB", () => host.OpenFiles = HostFiles.OpenCount());
         Probe(host.Notes, "Sessioni utente", () => HostSessions.Read(host));
         return host;
@@ -110,25 +109,27 @@ public sealed class WindowsHost : IHost
     {
         int systems = 0, computers = 0;
         uint productType = 0, sku = 0;
-        Query("SELECT Version, BuildNumber, LastBootUpTime, ProductType, OperatingSystemSKU FROM Win32_OperatingSystem", row =>
+        int domainRole = -1;
+        Query("SELECT Caption, BuildNumber, LastBootUpTime, ProductType, OperatingSystemSKU FROM Win32_OperatingSystem", row =>
         {
             systems++;
             productType = (uint)row["ProductType"];
             host.Server = productType is 2 or 3;
             host.Build = int.Parse(Text(row, "BuildNumber"), CultureInfo.InvariantCulture);
-            var platform = host.Server ? "Windows Server" : "Windows";
             sku = (uint)row["OperatingSystemSKU"];
-            host.OS = FormattableString.Invariant($"{platform} {Text(row, "Version")} (SKU {sku})");
+            // The localized product caption is for display only. Checks use numeric fields.
+            host.OS = (row["Caption"] as string)?.Trim() ?? "";
             host.BootId = ManagementDateTimeConverter.ToDateTime(Text(row, "LastBootUpTime"))
                 .ToUniversalTime().ToString("O", CultureInfo.InvariantCulture);
         });
         Query("SELECT DomainRole FROM Win32_ComputerSystem", row =>
         {
             computers++;
-            host.Role = (ushort)row["DomainRole"];
+            domainRole = (ushort)row["DomainRole"];
         });
-        if (systems != 1 || computers != 1 || !RoleMatches(productType, host.Role))
+        if (systems != 1 || computers != 1 || !RoleMatches(productType, domainRole))
             throw new InvalidDataException("Il sistema operativo e il ruolo nel dominio non sono coerenti.");
+        host.Role = domainRole;
 
         if (!host.Server) return;
         if (UsesLegacyProvider(host.Build))
@@ -165,17 +166,12 @@ public sealed class WindowsHost : IHost
 
     private static void ReadServices(HostSnapshot host)
     {
-        using var cluster = Registry.LocalMachine.OpenSubKey("Cluster");
-        using var clusterService = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\ClusSvc");
-        using var vmService = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\vmms");
-        host.Cluster = cluster != null || clusterService != null;
-        host.HyperV = vmService != null;
         var services = ServiceController.GetServices();
+        bool clusterInstalled, vmmsInstalled;
         try
         {
-            if (host.HyperV != services.Any(s => Names.Equals(s.ServiceName, "vmms")) ||
-                (clusterService != null) != services.Any(s => Names.Equals(s.ServiceName, "ClusSvc")))
-                throw new InvalidOperationException("La registrazione dei servizi è cambiata durante la verifica dei ruoli.");
+            clusterInstalled = services.Any(s => Names.Equals(s.ServiceName, "ClusSvc"));
+            vmmsInstalled = services.Any(s => Names.Equals(s.ServiceName, "vmms"));
             host.RunningServices = services.Where(s => s.Status == ServiceControllerStatus.Running)
                 .Select(s => s.ServiceName).OrderBy(name => name, Names).ToList();
             if (host.RunningServices.Count == 0)
@@ -185,6 +181,33 @@ public sealed class WindowsHost : IHost
         {
             foreach (var service in services) service.Dispose();
         }
+        Probe(host.Issues, "Cluster", () =>
+        {
+            using var cluster = Registry.LocalMachine.OpenSubKey("Cluster");
+            using var clusterService = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\ClusSvc");
+            host.Cluster = cluster != null || clusterService != null;
+            if ((clusterService != null) != clusterInstalled)
+                throw new InvalidOperationException("La registrazione del servizio cluster è cambiata durante la verifica.");
+        });
+        Probe(host.Issues, "Hyper-V", () =>
+        {
+            using var vmService = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\vmms");
+            host.HyperV = ConfirmHyperV(vmService != null, vmmsInstalled, host.RunningServices.Contains("vmms", Names),
+                () => ReadGuests(host));
+        });
+    }
+
+    // A guest can see a hypervisor and integration services. Only a functioning
+    // local VM manager and the host record in its inventory confirm the host role.
+    internal static bool ConfirmHyperV(bool registered, bool installed, bool running, Action inspectGuests)
+    {
+        if (registered != installed || running && !installed)
+            throw new InvalidOperationException("La registrazione del servizio Hyper-V è cambiata durante la verifica.");
+        if (!installed) return false;
+        if (!running)
+            throw new InvalidOperationException("Il servizio di gestione delle macchine virtuali non è disponibile.");
+        inspectGuests();
+        return true;
     }
 
     internal static string VirtualizationNamespace(int build) =>
@@ -192,25 +215,25 @@ public sealed class WindowsHost : IHost
 
     private static void ReadGuests(HostSnapshot host)
     {
-        if (!host.RunningServices.Contains("vmms", Names))
-            throw new InvalidOperationException("Il servizio di gestione delle macchine virtuali non è disponibile.");
-
         int hosts = 0;
         var ids = new HashSet<string>(Names);
+        var guests = new List<Guest>();
         Query("SELECT Name, ElementName, EnabledState, HealthState, OperationalStatus FROM Msvm_ComputerSystem", row =>
         {
             var id = Text(row, "Name");
-            if (Names.Equals(id, host.Host))
+            var name = Text(row, "ElementName");
+            if (Names.Equals(id, host.Host) && Names.Equals(name, host.Host))
             {
                 hosts++;
                 return;
             }
-            var guest = MapGuest(id, Text(row, "ElementName"), (ushort)row["EnabledState"],
+            var guest = MapGuest(id, name, (ushort)row["EnabledState"],
                 (ushort)row["HealthState"], row["OperationalStatus"] as ushort[]);
             if (!ids.Add(guest.Id)) throw new InvalidDataException("Identificativo di macchina virtuale duplicato.");
-            host.Guests.Add(guest);
+            guests.Add(guest);
         }, VirtualizationNamespace(host.Build));
         if (hosts != 1) throw new InvalidDataException("Impossibile verificare l’identità del server Hyper-V.");
+        host.Guests = guests;
         if (host.Build is 6002 or 6003)
             host.Notes.Add("Hyper-V 2008 non segnala le operazioni secondarie delle macchine virtuali. Il riavvio automatico non è disponibile.");
     }

@@ -49,6 +49,7 @@ public static class Safety
     {
         var original = job.Baseline;
         Require(current.Issues.Count == 0, "Verifica incompleta. " + string.Join(" ", current.Issues));
+        Require(current.HyperV.HasValue, "Impossibile verificare se il server è un host Hyper-V.");
         Require(current.Admin && current.Server && ServerCapabilities.MaintenanceBuild(current.Build) &&
             current.Role is >= 2 and <= 5 && !current.Cluster, "La manutenzione è consentita solo sui sistemi Windows Server approvati che non fanno parte di un cluster.");
         Require(Id.Equals(job.Host, current.Host) && current.Build == original.Build &&
@@ -57,8 +58,8 @@ public static class Safety
         Require(current.FreeBytes >= Math.Max(10, job.ReserveGb) * 1073741824L, "Spazio di riserva insufficiente sul disco di sistema.");
         Require(!current.Busy && !current.ForcedRestart, "È in corso un’installazione o è attivo un criterio di riavvio automatico.");
         Require(restart || !current.PendingRestart, "Un riavvio è già in sospeso.");
-        Require(!job.AllowDisconnected || current.Role == 3 && !current.HyperV, "L’eccezione per le sessioni RDP è riservata ai server membri del dominio.");
-        if (current.HyperV) CheckGuests(job, current);
+        Require(!job.AllowDisconnected || current.Role == 3 && current.HyperV == false, "L’eccezione per le sessioni RDP è riservata ai server membri del dominio.");
+        if (current.HyperV == true) CheckGuests(job, current);
         if (job.RestartUtc != 0 && current.Role >= 4)
         {
             Require(job.AllowDomainRestart, "Approva prima il riavvio del controller di dominio.");

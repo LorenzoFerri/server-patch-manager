@@ -204,7 +204,7 @@ internal static class StoreJson
         if (Directory.Exists(target)) throw new IOException("Il percorso di destinazione indica una cartella.");
         string temporary = Path.Combine(parent, Guid.NewGuid().ToString("N") + ".tmp");
         var output = machine ? StoreDirectory.CreateFile(temporary) :
-            new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+            new FileStream(temporary, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None);
         try
         {
             using (output)

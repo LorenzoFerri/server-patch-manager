@@ -15,12 +15,26 @@ public sealed class AppRow
     public string Good { get; set; } = "";
 }
 
+public sealed class ArchiveRow
+{
+    public AppInfo App { get; set; }
+    public string Installed { get; set; } = "";
+    public string Version { get; set; } = "";
+    public string Status { get; set; } = "";
+    public bool CanDownload { get; set; }
+}
+
 public interface IConsoleService
 {
     Task<HostSnapshot> InspectAsync();
     Task<BackupReport> CheckBackupAsync(BackupRequest request, CancellationToken token);
-    Task<List<AppInfo>> InstallableAsync();
-    Task<AppChange> FindInstallAsync(string variantId, CancellationToken token);
+    Task<List<AppInfo>> InstallableAsync(bool fromArchive = false);
+    Task<AppChange> FindInstallAsync(string variantId, CancellationToken token, bool fromArchive = false);
+    Task<List<ArchiveRow>> ArchiveAsync();
+    Task<List<string>> DownloadArchiveAsync(string[] variantIds, IProgress<ProgressEvent> progress, CancellationToken token);
+    Task<string> ExportArchiveAsync(string path, IProgress<ProgressEvent> progress, CancellationToken token);
+    Task<int> ImportArchiveAsync(string path, string hash, IProgress<ProgressEvent> progress, CancellationToken token);
+    Task<List<AppRow>> ArchivedAppsAsync(IProgress<ProgressEvent> progress, CancellationToken token);
     Task<List<AppRow>> AppsAsync(IProgress<ProgressEvent> progress, CancellationToken token);
     Task<List<Patch>> ScanAsync();
     Task<List<UpdateEvent>> UpdateHistoryAsync();

@@ -146,7 +146,8 @@ public sealed class Reports : IReports
             $"{(item.Success ? "Operazione riuscita" : "Operazione non riuscita")} · {item.Name} {item.Version} [{item.Code}] " +
             $"{item.Message}{(item.Restart ? " · Riavvio necessario" : "")}{(item.RequiredReview ? " · Controllo richiesto" : "")}"));
         Section("Applicazioni approvate", job.Apps.Select(item =>
-            $"{item.Before.Name} {ChangeVersion(item)} · {item.Before.Architecture} · {item.Target.Id}"));
+            $"{item.Before.Name} {ChangeVersion(item)} · {item.Before.Architecture} · {item.Target.Id} · " +
+            (item.Target.FromArchive ? "Archivio locale" : "WinGet online")));
         Section("Aggiornamenti Windows selezionati", job.Updates.Select(item =>
             $"{item.Kb} {item.Title} · {item.Id} rev. {item.Revision}"));
         if (job.Backup != null) Section("Verifica del backup", new[] { Time(job.Backup.CheckedUtc) + " · " + job.Backup.Summary });
