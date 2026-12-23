@@ -6,7 +6,7 @@
 
 **Un solo eseguibile sul server.** Per Windows il programma usa Windows Update o WSUS. Per le applicazioni consulta il [catalogo WinGet](https://github.com/microsoft/winget-pkgs) via Internet, scarica i file dalle origini autorizzate e ne verifica l’impronta SHA-256. Non usa Chocolatey. Non serve installare WinGet né preparare pacchetti su un altro PC.
 
-1. Apri il file come amministratore. Se manca .NET Framework 4.6.2, il programma propone di installarlo dal pacchetto incluso.
+1. Apri il file come amministratore. Se manca .NET Framework 4.6.2, il programma propone di installarlo dal pacchetto incluso. Windows può richiedere un riavvio.
 2. In **Server → Cerca aggiornamenti** controlla Windows e le applicazioni compatibili insieme. Per le sole applicazioni usa **Applicazioni → Cerca online**.
 3. Verifica le proposte nel **Piano di intervento** prima di autorizzare le modifiche. Usa **Nascondi guida** e **Mostra guida** per comprimere o riaprire le spiegazioni dei comandi.
 
@@ -16,11 +16,13 @@ Per una nuova installazione scegli **Applicazioni → Installa applicazione…**
 
 **Copertura parziale.** Durante lo sviluppo della preview pubblica, su Server 2022 e 2025 hanno completato installazione e aggiornamento 8 profili dall’interfaccia e altri 7 dai componenti del programma. Le prove successive su `main` hanno confermato anche PuTTY e WinRAR italiano su entrambi i desktop. Gli [esiti per applicazione](docs/application-tests.md) distinguono le due versioni e i casi ancora aperti.
 
+**Windows Server 2008 SP2 a 32 bit.** Nella [prova reale](docs/windows-lab.md#server-2008-x86-guest) l’interfaccia e i controlli locali funzionano con i [prerequisiti indicati](docs/setup.md#requisiti-del-server). La ricerca di 7-Zip si ferma durante la connessione TLS a GitHub. La preview pubblica richiede KB956250 separatamente se manca il componente condiviso di .NET. La build di sviluppo lo include.
+
 ![Schermata Server in italiano con dati di prova](docs/server.png)
 
 ## What the executable does
 
-Server Patch Manager is a Windows Forms desktop application for local maintenance. The portable launcher requests elevation, runs the application from a protected temporary directory and removes that copy on exit. If required, it offers to install the bundled Microsoft .NET Framework 4.6.2 redistributable. This prerequisite remains installed and may require a manual restart. Settings, reports, session history and scheduled workers use `%ProgramData%\ServerPatchManager`.
+Server Patch Manager is a Windows Forms desktop application for local maintenance. The portable launcher requests elevation, runs the application from a protected temporary directory and removes that copy on exit. If required, it offers to install the bundled Microsoft .NET Framework 4.6.2 redistributable. On Server 2008 SP2 the development launcher also checks the native .NET loader. If necessary it offers the matching KB956250 component from the bundled Microsoft .NET 4 redistributable. It extracts only to protected storage and runs the update through Windows Update Standalone Installer. It never installs the older .NET runtime. Prerequisites remain installed and may require a manual restart. Settings, reports, session history and scheduled workers use `%ProgramData%\ServerPatchManager`.
 
 - **Windows Update** uses Windows Update Agent with the server’s configured source, including WSUS. It covers applicable operating system, Defender and approved SQL Server updates.
 - **Applicazioni → Cerca online** reads the [WinGet community catalog](https://github.com/microsoft/winget-pkgs) directly from the server. It downloads installers from [approved locations](src/Windows/OnlineRules.cs) only after authorization. The server needs HTTPS access to GitHub and the selected download sites.
@@ -33,7 +35,7 @@ Server Patch Manager is a Windows Forms desktop application for local maintenanc
 
 | Windows Server target | Architecture | Validation |
 | --- | --- | --- |
-| 2008 SP2 | x86 or x64 | Simulated. Check [SHA-2 and TLS prerequisites](docs/setup.md). Online rules cover recognized 7-Zip, Everything and WinMerge x86 variants on 32-bit Windows. |
+| 2008 SP2 | x86 or x64 | [Launcher tested on a real x86 guest](docs/windows-lab.md#server-2008-x86-guest). The x64 profile is simulated. Check [SHA-2 and TLS prerequisites](docs/setup.md). The rules include 7-Zip, Everything and WinMerge x86, but live discovery failed during TLS negotiation on the x86 guest. |
 | 2008 R2 SP1, 2012 and 2012 R2 | x64 | Simulated OS profiles. Application availability depends on the installed variant and Windows build. |
 | 2016 and 2019 | x64 | [Server Core guests](docs/application-tests.md) exercise online lookup, installation and upgrade. Desktop maintenance remains unverified. |
 | 2022 and 2025 | x64 | The Windows runs exercise the launcher, WinForms controls and native integrations. [Application tests](docs/application-tests.md) cover live WinGet lookup, first installation and upgrades on disposable hosts. |

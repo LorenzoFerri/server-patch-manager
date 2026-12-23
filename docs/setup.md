@@ -7,7 +7,7 @@ Le correzioni successive a questa anteprima sono disponibili nelle [build di svi
 ## Primo avvio
 
 1. Apri il file sul server e autorizza l’esecuzione come amministratore. Non serve installare Server Patch Manager o WinGet, né preparare pacchetti su un altro PC.
-2. Se manca **.NET Framework 4.6.2**, il programma ti propone di installarlo dal pacchetto incluso. Solo questo prerequisito resta installato. Se Windows richiede un riavvio, eseguilo quando è sicuro e riapri lo stesso file.
+2. Se manca **.NET Framework 4.6.2**, il programma ti propone di installarlo dal pacchetto incluso. I prerequisiti restano installati. Se Windows richiede un riavvio, eseguilo quando è sicuro e riapri lo stesso file.
 3. In **Server**, scegli **Cerca aggiornamenti**. Il programma controlla Windows e le applicazioni installate e propone una selezione. La ricerca non installa aggiornamenti.
 4. Nel **Piano di intervento** verifica le voci selezionate e gli eventuali errori di ricerca. In **Applicazioni → Dettagli** puoi controllare l’indirizzo di download e l’impronta SHA-256. Chiudi le applicazioni da aggiornare e usa **Anteprima** per leggere il piano.
 5. Conferma di aver verificato il backup e la possibilità di ripristino. Se vuoi programmare l’intervento, attiva **Pianifica intervento** e scegli gli orari. Scegli **Verifica e autorizza…** e conferma **Installa ora senza riavviare** oppure **Pianifica intervento**. Per un intervento immediato lascia aperta la finestra fino alla fine. Un riavvio pianificato richiede un’autorizzazione separata.
@@ -24,14 +24,25 @@ Consulta la [tabella delle prove per applicazione](application-tests.md). Una va
 
 ## Requisiti del server
 
-La manutenzione richiede un server con interfaccia grafica, esterno a un cluster, e almeno 10 GiB liberi sul disco di sistema. Le versioni previste sono Server 2008 SP2 x86 o x64 e Server 2008 R2 SP1, 2012, 2012 R2, 2016, 2019, 2022 e 2025 x64. Sui sistemi precedenti al 2022 mancano ancora le [prove con interfaccia grafica](windows-lab.md).
+La manutenzione richiede un server con interfaccia grafica, esterno a un cluster, e almeno 10 GiB liberi sul disco di sistema. Le versioni previste sono Server 2008 SP2 x86 o x64 e Server 2008 R2 SP1, 2012, 2012 R2, 2016, 2019, 2022 e 2025 x64. Sui sistemi precedenti al 2022 le [prove con interfaccia grafica](windows-lab.md) sono ancora parziali.
 
-Su **Server 2008** verifica i [prerequisiti Microsoft per le firme SHA-2](https://support.microsoft.com/en-us/servicing/os/windows/2020/09/2019-sha-2-code-signing-support-requirement-for-windows-and-wsus) o gli aggiornamenti che li sostituiscono. Il file include la [versione corretta di .NET 4.6.2](https://learn.microsoft.com/en-us/intune/configmgr/core/clients/deploy/prerequisites-for-deploying-clients-to-windows-computers#known-issue-with-net-version-462-on-windows-server-2008-sp2). Gli aggiornamenti del sistema operativo restano separati.
+Su **Server 2008** controlla prima la versione con `winver`. Per la build 6001 occorre installare il [Service Pack 2 di Microsoft](https://www.microsoft.com/en-us/download/details.aspx?id=5104) e riavviare. Il programma accetta le build 6002 e 6003. Server 2008 R2 è una versione diversa e richiede SP1.
+
+Verifica i [prerequisiti Microsoft per le firme SHA-2](https://support.microsoft.com/en-us/servicing/os/windows/2020/09/2019-sha-2-code-signing-support-requirement-for-windows-and-wsus) o gli aggiornamenti che li sostituiscono. Il file include la [versione corretta di .NET 4.6.2](https://learn.microsoft.com/en-us/intune/configmgr/core/clients/deploy/prerequisites-for-deploying-clients-to-windows-computers#known-issue-with-net-version-462-on-windows-server-2008-sp2). Gli aggiornamenti del sistema operativo restano separati.
 
 | Versione | Prerequisiti da verificare |
 | --- | --- |
 | 2008 SP2 | KB4493730, KB4474419 aggiornato e supporto TLS 1.2 per le applicazioni online ([KB4019276 per x86](https://www.catalog.update.microsoft.com/ScopedViewInline.aspx?updateid=0ef32cde-6b2c-45f5-bb74-124c37f59706)) |
 | 2008 R2 SP1 | KB4490628, KB4474419 aggiornato e TLS 1.2 abilitato per le connessioni in uscita |
+
+Nel [test su Server 2008 x86](windows-lab.md#server-2008-x86-guest) il solo SP2 non è bastato. Se il programma di installazione di .NET segnala `0x80096010` (nella prima preview `-2146869232`), verifica prima l’impronta SHA-256 della release. Su un sistema con file integro controlla i prerequisiti SHA-2 nella tabella e completa i riavvii richiesti. Nella VM la verifica dei file Microsoft è riuscita dopo KB4493730, KB4474419 e un riavvio. Mantieni attivi i controlli delle firme.
+
+### Il componente condiviso di .NET su Server 2008 SP2
+
+Se Windows segnala che serve .NET 4 anche se è già installato, può mancare il componente condiviso di Windows che avvia il runtime. Nella VM a 32 bit la versione registrata era 394806 e mancava la funzione `CLRCreateInstance` in `mscoree.dll`. Il codice di avvio era `0x80131700`.
+
+- **Preview pubblica 0.3.0-preview.1**. Il componente è un prerequisito separato. Nel laboratorio [KB956250 di Microsoft](https://www.catalog.update.microsoft.com/ScopedViewInline.aspx?updateid=6d5bd96f-c862-4888-9edd-3514384cbd8f) ha risolto l’errore dopo un riavvio.
+- **Build di sviluppo 0.3.0-preview.2**. Su Server 2008 SP2 il programma controlla anche il file di sistema. Se necessario propone di installare KB956250 dal [pacchetto Microsoft incluso](https://www.microsoft.com/en-us/download/details.aspx?id=17718), scegliendo la variante x86 o x64. Windows può chiedere un riavvio prima di procedere con .NET 4.6.2. Riapri lo stesso file dopo ogni riavvio richiesto. Il programma non modifica automaticamente le autorità di certificazione o le impostazioni TLS.
 
 ## Se mancano aggiornamenti
 
@@ -41,4 +52,4 @@ Per le applicazioni il programma consulta il [catalogo pubblico WinGet](https://
 
 Se GitHub segnala di aver raggiunto il [limite di richieste](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api), il programma sospende le altre ricerche online della scansione. Se disponibili, mostra l’orario UTC di ripristino o i secondi di attesa. Ripeti **Cerca online** dopo l’intervallo indicato. Un accesso negato senza indicazioni di limite viene mostrato separatamente.
 
-Su **2008 SP2 a 32 bit** il programma cerca aggiornamenti per le varianti riconosciute di 7-Zip, Everything e WinMerge installate per tutti gli utenti. La disponibilità dipende dalla compatibilità della versione proposta con il sistema, l’architettura e il formato installato. Se la ricerca online fallisce, puoi controllare separatamente **Windows Update → Scansiona Windows**.
+Su **2008 SP2 a 32 bit** le regole prevedono 7-Zip, Everything e WinMerge. Nel test su build 6003 la ricerca di 7-Zip si è fermata prima del download. GitHub ha rifiutato la negoziazione TLS anche con TLS 1.2 attivo. La [compatibilità TLS di .NET Framework](https://learn.microsoft.com/en-us/dotnet/framework/network-programming/tls) dipende anche dalle funzionalità di Windows. Non disattivare i controlli sui certificati. Puoi controllare separatamente **Windows Update → Scansiona Windows** se hai un’origine compatibile.

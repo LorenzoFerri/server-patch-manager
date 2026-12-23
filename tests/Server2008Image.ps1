@@ -60,7 +60,7 @@ try {
         "- Service pack classification based on the kernel build. $sp"
         "- .NET Framework v4 CLR file version. $runtime"
         ''
-        'Offline inspection only. Windows setup, launcher startup, installation and upgrades remain untested.'
+        'This job inspects the offline image only. See docs/windows-lab.md for separate guest test results.'
     )
     $report | ForEach-Object { Write-Host $_ }
     $report | Out-File -Encoding utf8 -Append $env:GITHUB_STEP_SUMMARY

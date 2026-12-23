@@ -1,8 +1,8 @@
-## Server Patch Manager 0.3.0-preview.1
+## Server Patch Manager 0.3.0-preview.2
 
-**Anteprima per il laboratorio, con copertura parziale.** Leggi i [risultati per i 21 profili](https://github.com/LorenzoFerri/server-patch-manager/blob/v0.3.0-preview.1/docs/application-tests.md) prima della prova.
+**Anteprima per il laboratorio, con copertura parziale.** Leggi i [risultati per i 21 profili](https://github.com/LorenzoFerri/server-patch-manager/blob/v0.3.0-preview.2/docs/application-tests.md) prima della prova.
 
-Scarica **ServerPatchManager-0.3.0-preview.1.exe** e aprilo come amministratore sul server. È l’unico file da eseguire. Non occorre preparare pacchetti su un altro computer o installare un gestore di pacchetti.
+Scarica **ServerPatchManager-0.3.0-preview.2.exe** e aprilo come amministratore sul server. È l’unico file da eseguire. Non occorre preparare pacchetti su un altro computer o installare un gestore di pacchetti.
 
 1. In **Server → Cerca aggiornamenti** controlla Windows e le applicazioni insieme. **Applicazioni → Cerca online** consulta direttamente il catalogo WinGet senza configurazioni manuali.
 2. Per un programma assente scegli **Applicazioni → Installa applicazione…**, seleziona una variante e premi **Aggiungi al piano**.
@@ -11,12 +11,18 @@ Scarica **ServerPatchManager-0.3.0-preview.1.exe** e aprilo come amministratore 
 
 Se manca **.NET Framework 4.6.2**, il programma propone di installarlo dal file incluso. Il componente rimane sul server e può richiedere un riavvio manuale. Impostazioni, rapporti e interventi pianificati rimangono in ProgramData. Completa o annulla eventuali vecchi interventi con la versione che li ha creati.
 
+### Modifiche principali
+
+- PuTTY usa la sostituzione nativa MSI dopo la verifica del pacchetto. WinRAR conserva la lingua rilevata e attende il completamento del programma di installazione.
+- Il servizio di Everything può restare attivo. Le istanze utente devono essere chiuse.
+- Un problema di pulizia dei file temporanei viene indicato separatamente dall’esito della verifica della versione.
+
 ### Prima della prova
 
 - **Anteprima senza firma digitale.** Confronta il file con `SHA256SUMS` e usa una macchina virtuale ripristinabile.
 - Serve un server con interfaccia grafica, esterno a un cluster. Gli aggiornamenti delle applicazioni richiedono accesso HTTPS al catalogo e alle origini autorizzate. Il programma propone solo varianti riconosciute e compatibili.
-- Per **Server 2008 SP2 a 32 bit** è previsto lo stesso eseguibile. Questa configurazione è stata simulata. Sono previste la ricerca Windows Update e le varianti x86 ammesse di 7-Zip, Everything e WinMerge. Controlla i [prerequisiti SHA-2 e TLS](https://github.com/LorenzoFerri/server-patch-manager/blob/v0.3.0-preview.1/docs/setup.md).
-- Su Server 2022 e 2025 x64 abbiamo verificato installazione e aggiornamento di 8 profili dall’interfaccia e altri 7 tramite i componenti dell’applicazione su Server Core. Restano incompleti Chrome, PuTTY, WinRAR, Java 8, PDFCreator e VMware Tools.
-- Le prove su Server Core hanno verificato installazione e aggiornamento per 10 profili su 21 nella versione 2016 e 9 nella versione 2019. Manca la prova con interfaccia su Server 2008–2019. L’installazione di patch Windows e i riavvii reali restano da convalidare.
+- L’EXE include KB956250 per i sistemi **Server 2008 SP2** privi del componente condiviso di .NET. Nella VM a 32 bit abbiamo verificato l’avvio con i [prerequisiti di sistema](https://github.com/LorenzoFerri/server-patch-manager/blob/v0.3.0-preview.2/docs/setup.md) già presenti. La ricerca online di 7-Zip si è fermata durante la connessione TLS a GitHub. La build 6001 senza SP2 viene rifiutata.
+- Su Server 2022 e 2025 x64 hanno completato il ciclo 10 profili dall’interfaccia e altri 7 su Server Core. L’aggiornamento di Chrome preinstallato è riuscito separatamente. Per Java 8 è disponibile il confronto di versione. PDFCreator e VMware Tools richiedono la procedura del produttore.
+- I risultati su Server Core 2016 e 2019 coprono i componenti di gestione delle applicazioni. L’installazione di patch Windows e i riavvii gestiti dal programma restano da convalidare.
 
-[Guida italiana](https://github.com/LorenzoFerri/server-patch-manager/blob/v0.3.0-preview.1/docs/setup.md) · [Dettagli delle prove](https://github.com/LorenzoFerri/server-patch-manager/blob/v0.3.0-preview.1/docs/windows-lab.md)
+[Guida italiana](https://github.com/LorenzoFerri/server-patch-manager/blob/v0.3.0-preview.2/docs/setup.md) · [Dettagli delle prove](https://github.com/LorenzoFerri/server-patch-manager/blob/v0.3.0-preview.2/docs/windows-lab.md)

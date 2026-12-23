@@ -10,11 +10,38 @@ Use the [CI run](https://github.com/LorenzoFerri/server-patch-manager/actions/wo
 | --- | --- | --- |
 | [Compatibility](../tests/CompatibilityTests.cs) and [maintenance](../tests/MaintenanceTests.cs) | Build, roles, configuration, eligibility, scheduling, installation and reboot decisions | Simulated hosts, update results and reboots. |
 | [Launcher fixtures](../tests/SetupTests.nsi) | Simulates .NET release selection for old and current Windows builds | No real legacy OS or x86 hardware is exercised. |
+| [Microsoft 2008 x86 media check](https://github.com/LorenzoFerri/server-patch-manager/actions/runs/51240532918) | Checks all three official volume hashes, extracts the VHD and mounts it read-only. Confirms kernel 6.0.6001.18145, x86 and missing .NET 4 CLR. | No Windows boot or installation in Actions. The local guest run is separate. |
 | Windows Server 2022 and 2025 runners | Six regional formats, synthetic WinForms data, [read-only native integration](../tests/WindowsSmoke.cs), [portable startup and cleanup](../tests/Portable.ps1) | Process culture differs from OS language. No live Windows patch installation or reboot. |
 | [Desktop application lab](../tests/DesktopRun.cs) | The real WinForms buttons, consent dialog, shared composition root, immediate worker, history and reports run in a disposable Windows Server desktop. The test requests the previous stable version only for the first install, then uses the normal online check for the update. | The harness drives native controls in process. It does not automate UAC or install on existing registered products. |
 | [Connected Server Core containers](../tests/OnlineFixture.cs) | The production catalog and installer resolve both releases from live WinGet metadata, verify the selected installer and confirm registry versions. 7-Zip additionally checks the installed file version and PE architecture. | Separate clean containers on x64 systems. The x86 EXE runs under WoW64. This exercises the application components independently of the desktop maintenance policy. |
 | [Disconnected Server Core 2022 container](../tests/FreshSetup.ps1) | Portable launch and cleanup on a clean image with networking disabled | This tests startup only. Server Core remains excluded from desktop maintenance. |
 | [Native inventory](../legacy/README.md) and [PowerShell fixtures](../tests/LegacyAudit.Tests.ps1) | Independent tools retained in the repository | Neither tool is a separate release asset. |
+
+## Server 2008 x86 guest
+
+Use the [Microsoft Enterprise x86 evaluation VHD](https://www.microsoft.com/en-us/download/details.aspx?id=14527) only in a disposable licensed lab. Keep the disk, credentials and operating system media out of the repository and release artifacts. Keep the guest isolated. The [image inspection workflow](../.github/workflows/server-2008.yml) never accepts a license or boots the downloaded system.
+
+The local QEMU/KVM guest ran the public 0.3.0-preview.1 executable under 32-bit Windows Server 2008 Enterprise. On build 6001 the silent probe returned 1633 as expected. [SP2](https://www.microsoft.com/en-us/download/details.aspx?id=5104) and [OS prerequisites](setup.md#requisiti-del-server) are separate from the portable application.
+
+| Guest state | Observed result |
+| --- | --- |
+| Build 6002 immediately after SP2, no .NET 4 | Both the public preview and the [development build](https://github.com/LorenzoFerri/server-patch-manager/actions/runs/51243142437) returned 1603 for the prerequisite probe. Interactive launch displayed the Italian .NET prompt. The bundled runtime failed signature verification with 0x80096010. |
+| Build 6003 after KB4493730, KB4474419 v4 and a reboot | The same public EXE passed the Microsoft redistributable’s file verification without networking. |
+| Bundled .NET Framework 4.6.2 installed, after reboot | The registry reported release 394806. The CLR still failed to load with `0x80131700`. Microsoft's native image generator reported a missing `CLRCreateInstance` entry point in `mscoree.dll`. |
+| After applying [KB956250](https://www.catalog.update.microsoft.com/ScopedViewInline.aspx?updateid=6d5bd96f-c862-4888-9edd-3514384cbd8f) x86 with WUSA and rebooting | The native loader reported version 4.0.31106.0. Both the public preview and the [development launcher](https://github.com/LorenzoFerri/server-patch-manager/actions/runs/51248624066) passed the portable probe and opened in Italian on English Windows at 800 × 600. The guide collapsed and reopened. KB956250 was already installed when the new launcher ran. A clean installation of all prerequisites through that launcher is still pending. |
+| Local suite with native integration | 1,677 checks and zero failed suites on build 6003. The native probes were read-only. No Windows patch or reboot was initiated by the application. |
+| Online WinForms test for 7-Zip x86 EXE | With 7-Zip absent, **Aggiungi al piano** reached the live WinGet lookup. The connection to `api.github.com` failed during the TLS handshake. No installer was downloaded. Installation and upgrade remain unverified. |
+
+The isolated lab forwarded encrypted traffic only to `api.github.com`, `raw.githubusercontent.com`, `github.com` and `release-assets.githubusercontent.com`. Each returned TLS alert 40 immediately after the guest's TLS 1.2 ClientHello, before certificate verification. The development build reports this failure separately from an untrusted certificate. The guest's trust store was left unchanged.
+
+For a live 7-Zip case use a clean, elevated desktop in the disposable QEMU guest named `SPMLAB08`, with build 6002 or 6003, a working .NET runtime and no maintenance history. Supply the compiled test directory on read-only media. Keep application installers off the media. Allow only the GitHub API, raw manifests, repository and release assets over authenticated HTTPS. The VM needs a current trust store and client TLS 1.2. No local TLS interception or certificate validation exceptions are used.
+
+~~~bat
+set "SPM_DISPOSABLE_DESKTOP=qemu-2008-x86"
+ServerPatch.Tests.exe --desktop-lab-2008 spm.7zip.x86.exe
+~~~
+
+This test uses the same WinForms driver as the desktop workflow. It accepts only 7-Zip and WinMerge x86 EXE variants on that guest. Both must be absent when testing their respective first installation. Use a clean test state for each case. A successful portable probe or a failed HTTPS request gives no evidence of a successful upgrade.
 
 ## Reproduce an application case
 
@@ -35,7 +62,7 @@ $check = Start-Process .\artifacts\ServerPatchManager.exe -ArgumentList '/S' -Wa
 $check.ExitCode
 ~~~
 
-The CI artifact contains `ServerPatchManager.exe`. On a release tag the workflow renames the same binary to `ServerPatchManager-0.3.0-preview.1.exe`. The launcher accepts only normal startup and the uppercase `/S` probe. The probe loads the application assemblies and checks their versions and the product catalog without opening the UI or installing prerequisites. Expect exit code 0 on success, 87 for invalid arguments, 1633 for an unsupported build and 1603 for a missing runtime or launch failure. Interactive .NET installation can also return 1602 if declined or 3010 if Windows requires a restart.
+The CI artifact contains `ServerPatchManager.exe`. On a release tag the workflow appends the version to the file name. The launcher accepts only normal startup and the uppercase `/S` probe. The probe loads the application assemblies and checks their versions and the product catalog without opening the UI or installing prerequisites. Expect exit code 0 on success, 87 for invalid arguments, 1633 for an unsupported build and 1603 for a missing runtime, missing native loader or launch failure. Interactive prerequisite installation can also return 1602 if declined or 3010 if Windows requires a restart.
 
 ## Test matrix
 
@@ -43,14 +70,15 @@ This table tracks real maintenance runs on desktop installations. Use the same p
 
 | Windows Server | Build | Architecture | Windows Update | Application upgrades |
 | --- | --- | --- | --- | --- |
-| 2008 SP2 | 6002, 6003 | x86 and x64 | Pending | Pending, limited catalog |
+| 2008 SP2 | 6002, 6003 | x86 | Pending | [7-Zip lookup blocked by TLS](#server-2008-x86-guest) |
+| 2008 SP2 | 6002, 6003 | x64 | Pending | Pending, limited catalog |
 | 2008 R2 SP1 | 7601 | x64 | Pending | Pending |
 | 2012 | 9200 | x64 | Pending | Pending |
 | 2012 R2 | 9600 | x64 | Pending | Pending |
 | 2016 | 14393 | x64 | Pending | Pending |
 | 2019 | 17763 | x64 | Pending | Pending |
-| 2022 | 20348 | x64 | Pending | [8 of 21 in WinForms](application-tests.md) |
-| 2025 | 26100 | x64 | Pending | [8 of 21 in WinForms](application-tests.md) |
+| 2022 | 20348 | x64 | Pending | [10 of 21 in WinForms](application-tests.md) |
+| 2025 | 26100 | x64 | Pending | [10 of 21 in WinForms](application-tests.md) |
 
 Run each target in English and Italian. Repeat representative cases in German and Japanese. Record OS language, regional format and time zone separately. Include a non-ASCII path. Compare decisions by update ID, revision, service name and SID across languages.
 

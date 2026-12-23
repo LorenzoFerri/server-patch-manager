@@ -96,6 +96,15 @@ internal static class OnlineUpdatesTests
         var failed = (await catalog.DiscoverAsync(new Settings(), null, default)).Single();
         Check.True(failed.LookupFailed && failed.Offer == null && failed.Status.Contains("rete"), "Visible per-product network failure");
         web.Offline = false;
+        foreach (var status in new[] { WebExceptionStatus.SecureChannelFailure, WebExceptionStatus.TrustFailure })
+        {
+            web.ErrorResponse = () => throw new HttpRequestException("Localized network error", new WebException("Localized message", status));
+            var blocked = (await catalog.DiscoverAsync(new Settings(), null, default)).Single();
+            Check.True(blocked.LookupFailed && blocked.Offer == null && blocked.Status.Contains("api.github.com") &&
+                blocked.Status.Contains(status == WebExceptionStatus.TrustFailure ? "certificato" : "Server 2008 SP2"),
+                "Distinguish TLS negotiation from certificate validation independently of the OS language");
+        }
+        web.ErrorResponse = null;
         web.Changed = true;
         Check.Throws<InvalidOperationException>(() => online.ValidateAsync(offer, default).GetAwaiter().GetResult(),
             "Fresh inventory required before installation");

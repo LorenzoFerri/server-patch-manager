@@ -10,6 +10,36 @@ Durante lo sviluppo di **0.3.0-preview.1** abbiamo verificato i [21 profili](../
 | 2022 | 15/21 | 8 dall’interfaccia e altri 7 su Server Core |
 | 2025 | 15/21 | 8 dall’interfaccia e altri 7 su Server Core |
 
+## Prove successive su `main`
+
+Le modifiche seguenti sono in prova per **0.3.0-preview.2**. Il file della [preview pubblicata](https://github.com/LorenzoFerri/server-patch-manager/releases/tag/v0.3.0-preview.1) è invariato. I risultati sono cumulativi e riguardano solo le varianti indicate.
+
+| Sistema x64 | Cicli completi | Copertura |
+| --- | --- | --- |
+| 2016 | 13/21 | Componenti su Server Core |
+| 2019 | 12/21 | Componenti su Server Core |
+| 2022 | 17/21 | [10 su 10 candidati dall’interfaccia](https://github.com/LorenzoFerri/server-patch-manager/actions/runs/51243203098) e altri 7 con i componenti su Server Core |
+| 2025 | 17/21 | [10 su 10 candidati dall’interfaccia](https://github.com/LorenzoFerri/server-patch-manager/actions/runs/51243206610) e altri 7 con i componenti su Server Core |
+
+I due desktop hanno completato i cicli di VLC, Notepad++, PuTTY, WinSCP, WinRAR italiano, SumatraPDF, WinMerge, Everything e Adobe Reader x86 e x64. Gli altri sette profili verificati su Core sono 7-Zip, Firefox, Firefox ESR, Git, Visual C++ x86 e x64 e PowerShell 7. Non tutti i test sono stati eseguiti sullo stesso commit.
+
+| Applicazione | Esito dopo le correzioni |
+| --- | --- |
+| PuTTY x64 MSI | 0.84 → 0.85 su [2022](https://github.com/LorenzoFerri/server-patch-manager/actions/runs/51238932688), [2025](https://github.com/LorenzoFerri/server-patch-manager/actions/runs/51238936262) e [Core 2016 e 2019](https://github.com/LorenzoFerri/server-patch-manager/actions/runs/51240496886). Il programma verifica il pacchetto MSI e la relazione tra le due versioni prima di affidare la sostituzione a Windows Installer. Serve l’approvazione dell’intervento avanzato. |
+| WinRAR italiano x64 | 7.22 → 7.23 con lingua conservata su [2022](https://github.com/LorenzoFerri/server-patch-manager/actions/runs/51240483691), [2025](https://github.com/LorenzoFerri/server-patch-manager/actions/runs/51240487360) e [Core 2016 e 2019](https://github.com/LorenzoFerri/server-patch-manager/actions/runs/51240496886). Il programma riconosce la lingua dalle risorse del file installato e attende la fine dei processi figli dell’installer. |
+| Everything x64 | 1.4.1.1031 → 1.4.1.1032 anche su [Core 2016 e 2019](https://github.com/LorenzoFerri/server-patch-manager/actions/runs/51240496886). Può restare in esecuzione il servizio identificato da Windows. Le finestre dell’utente vanno chiuse. |
+| SumatraPDF x64 | 3.6 → 3.6.1 sui due desktop. Su [Core 2016](https://github.com/LorenzoFerri/server-patch-manager/actions/runs/51243182052/job/158284329428) è scaduto il limite di sei minuti del laboratorio. Su [Core 2019](https://github.com/LorenzoFerri/server-patch-manager/actions/runs/51243182052/job/158284329898) l’installer termina con codice 0 e l’inventario conferma 3.6. Windows nega poi l’eliminazione del file temporaneo (0x80070005). L’intervento richiede verifica manuale e il ciclo resta incompleto. |
+| Reader e Firefox | Nella [ripetizione sui due sistemi Core](https://github.com/LorenzoFerri/server-patch-manager/actions/runs/51243493079) Windows non ha confermato la prima installazione di Reader x86 e x64. Firefox e Firefox ESR hanno completato entrambi i cicli su Core 2016 e superato il tempo massimo su Core 2019. |
+| Chrome x64 MSI | [Aggiornamento dall’interfaccia](https://github.com/LorenzoFerri/server-patch-manager/actions/runs/51243502693) dalla versione preinstallata 159.0.8154.59 alla 159.0.8154.113 sui due desktop. La [prima installazione](https://github.com/LorenzoFerri/server-patch-manager/actions/runs/51226485179) è stata verificata separatamente. Anche su [Core 2019](https://github.com/LorenzoFerri/server-patch-manager/actions/runs/51243481926/job/158285316597) è riuscita la prima installazione, mentre su [Core 2016](https://github.com/LorenzoFerri/server-patch-manager/actions/runs/51243481926/job/158285316248) il pacchetto ha restituito il codice MSI 1603. Chrome resta fuori dal conteggio dei cicli completi. |
+| Oracle Java 8 | La ricerca indica la versione pubblicata per JRE 8 x86 e x64. Due registrazioni simulate hanno ottenuto 8.0.5130.4 dal catalogo reale. Nessuna installazione. Il [manifesto](https://github.com/microsoft/winget-pkgs/blob/master/manifests/o/Oracle/JavaRuntimeEnvironment/8.0.5130.4/Oracle.JavaRuntimeEnvironment.installer.yaml) prevede la rimozione della versione precedente. Verificare [licenza](https://www.oracle.com/downloads/licenses/javase-license1.html) e applicazioni dipendenti. |
+| PDFCreator e VMware Tools | Solo inventario. PDFCreator Free è diverso dal [pacchetto per uso aziendale](https://www.pdfforge.org/pdfcreator/download). Per VMware Tools serve una [macchina virtuale VMware](https://knowledge.broadcom.com/external/article?legacyId=2004754). |
+
+I workflow con più profili restano rossi anche se è fallito un solo caso. Verificare la riga della singola applicazione nei log.
+
+### Server 2008 SP2 a 32 bit
+
+Nella [VM con Windows Server 2008 Enterprise](windows-lab.md#server-2008-x86-guest) il programma si apre in italiano. Nella prova di **Installa applicazione → 7-Zip x86 → Aggiungi al piano** la ricerca sul catalogo WinGet si è fermata durante la connessione TLS a `api.github.com`. Il test non ha scaricato alcun installer. Su questo sistema restano da verificare sia l’installazione sia l’aggiornamento.
+
 ## Come leggere i risultati
 
 - **Interfaccia** indica la prova dai pulsanti WinForms su [Server 2022](https://github.com/LorenzoFerri/server-patch-manager/actions/runs/51227442822) e [Server 2025](https://github.com/LorenzoFerri/server-patch-manager/actions/runs/51227446376). Il [test](../tests/DesktopRun.cs) avvia la finestra nel processo di prova, sceglie il programma, aggiunge la proposta al piano, conferma l’intervento e verifica la prima installazione. Poi usa **Cerca online**, seleziona l’aggiornamento ed esegue un secondo intervento. Controlla il risultato salvato, la presenza del rapporto e la versione registrata in Windows. Gli avvisi sui servizi restano nei log.
@@ -18,7 +48,7 @@ Durante lo sviluppo di **0.3.0-preview.1** abbiamo verificato i [21 profili](../
 
 Il laboratorio fornisce soltanto l’identificativo della variante. L’applicazione cerca entrambe le versioni nel catalogo pubblico WinGet, scarica i file e ne controlla l’impronta SHA-256. Per creare la condizione di aggiornamento il test sceglie la versione stabile precedente alla prima installazione. L’eseguibile distribuito cerca quella corrente. Non sono inclusi pacchetti di prova o collegamenti diretti agli installer nel test.
 
-## Risultati per profilo
+## Risultati per profilo nella preview 0.3.0-preview.1
 
 | Profilo provato | 2016 | 2019 | 2022 | 2025 | Versioni verificate o motivo del blocco |
 | --- | --- | --- | --- | --- | --- |
@@ -44,7 +74,7 @@ Il laboratorio fornisce soltanto l’identificativo della variante. L’applicaz
 | PDFCreator x64 MSI | Incompleto | Incompleto | Incompleto | Incompleto | Solo inventario. Installazione affidata al produttore. |
 | VMware Tools x64 | Incompleto | Incompleto | Incompleto | Incompleto | Solo inventario. Installazione affidata al produttore. |
 
-## Windows Server 2016 e 2019
+## Windows Server 2016 e 2019 nella preview 0.3.0-preview.1
 
 La [prova iniziale di 7-Zip](https://github.com/LorenzoFerri/server-patch-manager/actions/runs/51226129179) ha verificato il passaggio da 26.05 a 26.06 su Server Core 2016 (build 14393) e 2019 (build 17763). Il laboratorio usa l’isolamento Hyper-V su un host 2022 e verifica la build dentro ogni sistema ospite. Restano da collaudare la UI e l’intervento completo su installazioni desktop di queste versioni.
 
@@ -54,7 +84,7 @@ Nella [prima prova estesa](https://github.com/LorenzoFerri/server-patch-manager/
 - Su 2019 Firefox e Firefox ESR hanno superato il limite di tempo dopo la verifica del primo installer. SumatraPDF 3.6 è comparso nell’inventario ma l’accesso al file temporaneo è stato negato durante la pulizia.
 - Su entrambi i sistemi Everything è risultato in uso e Windows non ha confermato le due installazioni di Reader. Per Chrome, PuTTY, WinRAR, Java 8, PDFCreator e VMware Tools valgono i motivi riportati nella tabella.
 
-## Limiti e anomalie
+## Limiti e anomalie della preview 0.3.0-preview.1
 
 La [prima installazione di Chrome corrente](https://github.com/LorenzoFerri/server-patch-manager/actions/runs/51226485179) è riuscita su Server Core 2022 e 2025. L’applicazione ha trovato la versione 159.0.8154.113, l’ha installata e l’ha riconosciuta in una nuova ricerca. Resta da verificare il passaggio da una versione precedente.
 

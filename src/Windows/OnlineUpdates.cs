@@ -103,7 +103,16 @@ public sealed class OnlineUpdates : IOnlineUpdates, IDisposable
         }
         catch (HttpRequestException ex)
         {
-            throw new IOException("Connessione al catalogo WinGet non riuscita. Verifica rete, proxy e TLS.", ex);
+            var host = new Uri(url).Host;
+            for (Exception cause = ex; cause != null; cause = cause.InnerException)
+            {
+                if (cause is WebException { Status: WebExceptionStatus.TrustFailure })
+                    throw new IOException($"Windows non considera attendibile il certificato di {host}. Verifica data, ora e certificati del server.", ex);
+                if (cause is WebException { Status: WebExceptionStatus.SecureChannelFailure } or System.Security.Authentication.AuthenticationException)
+                    throw new IOException($"Connessione TLS a {host} non riuscita. Verifica la compatibilità TLS di Windows e del proxy." +
+                        (build is 6002 or 6003 ? " Su Server 2008 SP2 anche con TLS 1.2 attivo GitHub può rifiutare la connessione." : ""), ex);
+            }
+            throw new IOException($"Connessione al catalogo WinGet non riuscita. Verifica rete, proxy e TLS per {host}.", ex);
         }
     }
 
