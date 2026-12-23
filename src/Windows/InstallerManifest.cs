@@ -18,6 +18,7 @@ internal sealed class InstallerManifest
     internal string InstallerSha256 { get; private set; }
     internal string MinimumOSVersion { get; private set; }
     internal string ProductCode { get; private set; }
+    internal string UpgradeCode { get; private set; }
     internal string DisplayVersion { get; private set; }
     internal string UpgradeBehavior { get; private set; }
     internal bool HasDependencies { get; private set; }
@@ -68,10 +69,13 @@ internal sealed class InstallerManifest
             if (versions.Count > 1) continue;
             var product = Field("ProductCode");
             if (product == "" && display.Count == 1) product = display[0].Text("ProductCode");
+            // Distinct installer and ARP identities cannot authorize MSI replacement.
+            string upgrade = display.Count == 1 && display[0].Text("ProductCode") == product
+                ? display[0].Text("UpgradeCode") : "";
             results.Add(new InstallerManifest
             {
                 Architecture = arch, InstallerType = type, Scope = scope, InstallerUrl = url,
-                InstallerSha256 = hash.ToUpperInvariant(), ProductCode = product,
+                InstallerSha256 = hash.ToUpperInvariant(), ProductCode = product, UpgradeCode = upgrade,
                 DisplayVersion = versions.SingleOrDefault() ?? "",
                 MinimumOSVersion = Field("MinimumOSVersion"), InstallerLocale = Field("InstallerLocale"),
                 UpgradeBehavior = Field("UpgradeBehavior"),

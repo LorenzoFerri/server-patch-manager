@@ -51,6 +51,8 @@ internal static class Summary
     public static string Change(AppChange item) =>
         $"{(item.IsInstall ? "Nuova installazione" : "Aggiornamento")}    {item.Before.Name}    {item.Before.Architecture}   {item.Before.Locale}\n" +
         $"{item.Target.Id}    {(item.IsInstall ? "Versione " : item.Before.Version + " → ")}{item.Target.Version}\n" +
+        (item.Before.ProductId == "putty" && !item.IsInstall
+            ? "Il pacchetto MSI di PuTTY sostituirà la versione installata della stessa architettura.\n" : "") +
         $"Indirizzo di download    {item.Target.Source}\nSHA-256    {item.Target.Hash}\n";
 
     public static string Session(Job job)

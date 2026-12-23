@@ -6,7 +6,7 @@ spm.vlc.x64.exe
 spm.notepadplusplus.x64.exe
 spm.putty.x64.msi
 spm.winscp.x86.exe
-spm.winrar.x64.exe
+spm.winrar.x64.it.exe
 spm.git.x64.exe
 spm.sumatrapdf.x64.exe
 spm.winmerge.x64.exe

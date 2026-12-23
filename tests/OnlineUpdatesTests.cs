@@ -109,7 +109,7 @@ internal static class OnlineUpdatesTests
         web.App.Version = "26.05";
         web.Registrations.Add(web.App);
         web.Registrations.Add(Products.Catalog().Single(a => a.PackageId == "spm.winmerge.x86.exe"));
-        web.Registrations.Add(Products.Catalog().Single(a => a.PackageId == "spm.putty.x86.msi"));
+        web.Registrations.Add(Products.Catalog().Single(a => a.PackageId == "spm.jre8.x86.exe"));
         using var online = new OnlineUpdates(web, "", web, 20348, true);
         var catalog = new ApplicationCatalog(web, online);
         web.ErrorResponse = () =>
@@ -122,7 +122,7 @@ internal static class OnlineUpdatesTests
         var rows = await catalog.DiscoverAsync(new Settings(), null, default);
         Check.True(web.Calls.Count == 1 && rows.Take(2).All(r => r.LookupFailed && r.Offer == null &&
             r.Status.Contains("01/01/2030 00:00:00 UTC")), "One blocked lookup stops the scan and preserves the reset time");
-        Check.True(!rows[2].LookupFailed && rows[2].Status.Contains("rimozione"), "Unsupported products keep their local reason");
+        Check.True(!rows[2].LookupFailed && rows[2].Status.Contains("licenza"), "Unsupported products keep their local reason");
         web.ErrorResponse = () => new HttpResponseMessage(HttpStatusCode.Forbidden);
         rows = await catalog.DiscoverAsync(new Settings(), null, default);
         Check.True(web.Calls.Count == 3 && rows[0].Status.Contains("HTTP 403") && !rows[0].Status.Contains("Limite"),

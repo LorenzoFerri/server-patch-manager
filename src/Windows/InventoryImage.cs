@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Security;
 using System.Text.RegularExpressions;
+using ServerPatch.Core;
 
 namespace ServerPatch.Windows;
 
@@ -11,7 +12,7 @@ internal static class InventoryImage
 {
     // Only inspect the product's known application binaries. An uninstall icon often
     // points to a setup program with a different architecture from the application.
-    public static string Probe(string[] processes, string installLocation, string displayIcon)
+    public static InstalledImage Probe(string[] processes, string installLocation, string displayIcon)
     {
         try
         {
@@ -38,7 +39,8 @@ internal static class InventoryImage
                 }
             }
 
-            string measured = "";
+            string measured = "", locale = "";
+            bool winRar = processes.Contains("winrar");
             foreach (var path in paths)
             {
                 if (!Regex.IsMatch(path, @"\A[A-Za-z]:\\")) continue;
@@ -51,21 +53,30 @@ internal static class InventoryImage
                 foreach (var directory in parents)
                 {
                     if (!directory.Exists) break;
-                    if (directory.Attributes.HasFlag(FileAttributes.ReparsePoint)) return "unknown";
+                    if (directory.Attributes.HasFlag(FileAttributes.ReparsePoint)) return new InstalledImage("unknown");
                 }
                 if (!file.Exists) continue;
-                if (file.Attributes.HasFlag(FileAttributes.ReparsePoint)) return "unknown";
-                using var image = file.Open(FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                if (file.Attributes.HasFlag(FileAttributes.ReparsePoint)) return new InstalledImage("unknown");
+                bool mainImage = winRar && file.Name.Equals("winrar.exe", StringComparison.OrdinalIgnoreCase);
+                using var image = file.Open(FileMode.Open, FileAccess.Read,
+                    mainImage ? FileShare.Read : FileShare.ReadWrite | FileShare.Delete);
                 var arch = Architecture(image);
-                if (measured != "" && measured != arch) return "unknown";
+                if (measured != "" && measured != arch) return new InstalledImage("unknown");
+                if (mainImage)
+                {
+                    // More than one possible executable leaves the active language ambiguous.
+                    if (locale != "" || arch != "x64") return new InstalledImage("unknown");
+                    locale = WinRarLanguage.Read(file.FullName);
+                    if (locale == "") return new InstalledImage(arch);
+                }
                 measured = arch;
             }
-            return measured;
+            return new InstalledImage(measured, locale);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException
             or ArgumentException or NotSupportedException)
         {
-            return "unknown";
+            return new InstalledImage("unknown");
         }
     }
 

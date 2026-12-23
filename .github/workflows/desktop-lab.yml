@@ -2,6 +2,10 @@ name: WinForms application lab
 on:
   workflow_dispatch:
     inputs:
+      variants:
+        description: Optional comma-separated IDs from ApplicationMatrix.txt. Each requested case must be eligible.
+        type: string
+        required: false
       server:
         type: choice
         options: ['2022', '2025']
@@ -24,6 +28,8 @@ jobs:
       - run: dotnet build tests/ServerPatch.Tests.csproj -c Release
       - name: Check the complete application list against the image
         id: candidates
+        env:
+          VARIANTS: ${{ inputs.variants }}
         shell: pwsh
         run: |
           $items = & .\tests\bin\Release\net462\ServerPatch.Tests.exe --desktop-candidates .\tests\ApplicationMatrix.txt
@@ -36,9 +42,16 @@ jobs:
             $sheet += "| $variant | $state |"
             if ($state -eq 'Ready') { $cases += $variant }
           }
+          if ($env:VARIANTS) {
+            $selected = @($env:VARIANTS.Split(',') | ForEach-Object { $_.Trim() } | Select-Object -Unique)
+            foreach ($id in $selected) {
+              if ($cases -cnotcontains $id) { throw "Cannot verify $id on this desktop. Check the inventory above." }
+            }
+            $cases = $selected
+          }
           $coverage = "Selected $($cases.Count) of $($items.Count) profiles for installation and upgrade. See each desktop job for its result."
           Write-Host $coverage
-          if ($cases.Count -lt 8) { Write-Host "::warning::Fewer than the eight previously exercised profiles are available on this image." }
+          if (!$env:VARIANTS -and $cases.Count -lt 8) { Write-Host "::warning::Fewer than the eight previously exercised profiles are available on this image." }
           @($coverage, '') + $sheet | Out-File -Encoding utf8 -Append $env:GITHUB_STEP_SUMMARY
           if (!$cases.Count) { throw 'No clean desktop cases available.' }
           "cases=$(ConvertTo-Json -InputObject $cases -Compress)" >> $env:GITHUB_OUTPUT

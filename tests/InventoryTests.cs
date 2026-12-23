@@ -19,6 +19,7 @@ internal static class InventoryTests
             CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("tr-TR");
             Profiles();
             StableVariants();
+            WinRarAndPutty();
             IdentityChecks();
             ImageChecks();
         }
@@ -32,14 +33,15 @@ internal static class InventoryTests
         Products.Catalog().ToDictionary(p => p.Key, StringComparer.OrdinalIgnoreCase);
 
     private static AppInfo Match(string name, string publisher, string version = "1.2.3",
-        string view = "x64", string pe = "", string format = "exe", bool user = false, bool unified = false)
+        string view = "x64", string pe = "", string format = "exe", bool user = false, bool unified = false,
+        string locale = "")
     {
         var app = new AppInfo
         {
             Name = name, Publisher = publisher, Version = version, Architecture = view,
             Installer = format, PerUser = user
         };
-        Products.Identify(app, Catalog, _ => pe, unified);
+        Products.Identify(app, Catalog, _ => new InstalledImage(pe, locale), unified);
         return app;
     }
 
@@ -68,7 +70,7 @@ internal static class InventoryTests
             Match("Notepad++ (64-bit x64)", "Notepad++ Team"),
             Match("PuTTY release 0.84 (64-bit)", "Simon Tatham", format: "msi"),
             Match("WinSCP 6.5", "Martin Prikryl"),
-            Match("WinRAR 7.1 (64-bit)", "win.rar GmbH"),
+            Match("WinRAR 7.1 (64-bit)", "win.rar GmbH", pe: "x64", locale: "it"),
             Match("Git version 2.50.1", "The Git Development Community"),
             Match("SumatraPDF", "Krzysztof Kowalczyk"),
             Match("WinMerge 2.14 x64", "Thingamahoochie Software"),
@@ -116,8 +118,38 @@ internal static class InventoryTests
         var changed = Products.Catalog().ToDictionary(p => p.Key, StringComparer.OrdinalIgnoreCase);
         changed["spm.7zip.x64.exe"].PackageId = "spm.7zip.x86.exe";
         var observed = Match("7-Zip 25.01 (x64)", "Igor Pavlov");
-        Products.Identify(observed, changed, _ => "x64");
+        Products.Identify(observed, changed, _ => new InstalledImage("x64"));
         Check.Equal("", observed.PackageId, "A changed catalog entry cannot redirect an installed variant");
+    }
+
+    private static void WinRarAndPutty()
+    {
+        const string rar = "WinRAR 7.23 (64-bit)", vendor = "win.rar GmbH";
+        var italian = Match(rar, vendor, pe: "x64", locale: WinRarLanguage.Locale(1040, 1040));
+        var english = Match(rar, "Alexander Roshal", pe: "x64", locale: WinRarLanguage.Locale(1033, 1033));
+        Check.True(italian.PackageId == "spm.winrar.x64.it.exe" && italian.Advanced, "WinRAR preserves the verified Italian language");
+        Check.True(english.PackageId == "spm.winrar.x64.en.exe" && english.Advanced, "WinRAR preserves the verified English language");
+        Check.True(Products.Conflicts(italian, english), "The two language variants share one product");
+        foreach (var app in new[]
+        {
+            Match(rar, vendor, pe: "x64", locale: WinRarLanguage.Locale(1040, 1033)),
+            Match(rar, vendor, pe: "x64", locale: WinRarLanguage.Locale(0, 0)),
+            Match(rar, vendor, pe: "x64", locale: WinRarLanguage.Locale(1031, 1031)),
+            Match(rar, vendor, pe: "x64", locale: "de"),
+            Match(rar, vendor, pe: "x64", locale: "it", user: true),
+            Match(rar, vendor, locale: "it"),
+            Match("WinRAR 7.01 (32-bit)", vendor, view: "x86", pe: "x86", locale: "en")
+        })
+            Check.True(app.PackageId == "" && app.Note != "" && Products.Conflicts(italian, app),
+                "An unknown, per-user or unsupported WinRAR install blocks replacement");
+
+        const string putty = "PuTTY release 0.84", author = "Simon Tatham";
+        var putty32 = Match(putty, author, view: "x86", pe: "x86", format: "msi");
+        Check.True(putty32.PackageId == "spm.putty.x86.msi" && putty32.Advanced &&
+            Products.ProcessNames("putty").Contains("puttygen"), "PuTTY x86 with no architecture in the display name");
+        Check.Equal("", Match(putty, author, format: "msi").PackageId, "No architecture guess for an unlabelled installation");
+        Check.Equal("", Match(putty + " (64-bit)", author, pe: "x86", format: "msi").PackageId,
+            "Reject mismatched PuTTY architecture");
     }
 
     private static void IdentityChecks()

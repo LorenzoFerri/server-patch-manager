@@ -5,6 +5,18 @@ using System.Text.RegularExpressions;
 
 namespace ServerPatch.Core;
 
+public sealed class InstalledImage
+{
+    public string Architecture { get; }
+    public string Locale { get; }
+
+    public InstalledImage(string architecture, string locale = "")
+    {
+        Architecture = architecture;
+        Locale = locale;
+    }
+}
+
 /// <summary>Identifies installed software and supplies stable variant IDs for policy and publisher updates.</summary>
 public static class Products
 {
@@ -16,11 +28,10 @@ public static class Products
     private sealed class Profile
     {
         public readonly string Product, Label, Publisher, Architecture, Channel, Processes;
-        public readonly string[] Formats;
+        public readonly string[] Formats, Locales;
         public readonly Regex Name;
         public readonly int Major;
         public readonly bool Advanced, Local;
-        public bool Localized => Product is "firefox" or "firefox-esr";
 
         public Profile(string product, string label, string publisher, string pattern,
             string formats, string processes, bool advanced = false, string architecture = "",
@@ -31,6 +42,12 @@ public static class Products
             Publisher = publisher;
             Name = new Regex(@"\A" + pattern + @"\z", MatchOptions);
             Formats = formats.Split('|');
+            Locales = product switch
+            {
+                "firefox" or "firefox-esr" => new[] { "it", "en-US" },
+                "winrar" => new[] { "it", "en" },
+                _ => new[] { "" }
+            };
             Processes = processes;
             Architecture = architecture;
             Channel = channel;
@@ -57,11 +74,11 @@ public static class Products
         new("notepadplusplus", "Notepad++", "Notepad++|Notepad++ Team",
             @"Notepad\+\+(?: \((?:32-bit(?: x86)?|64-bit(?: x64)?|x86|x64)\))?", "exe", "notepad++"),
         new("putty", "PuTTY", "Simon Tatham",
-            @"PuTTY release [0-9.]+ \((?:32|64)-bit\)", "msi", "putty pageant pscp psftp plink"),
+            @"PuTTY release [0-9.]+(?: \((?:32|64)-bit\))?", "msi", "putty pageant pscp psftp plink puttygen", advanced: true),
         new("winscp", "WinSCP", "Martin Prikryl",
             @"WinSCP(?: [0-9.]+)?", "exe", "winscp"),
         new("winrar", "WinRAR", "win.rar GmbH|Alexander Roshal",
-            @"WinRAR(?: [0-9.]+)? \((?:32|64)-bit\)", "exe", "winrar rar unrar", advanced: true),
+            @"WinRAR(?: [0-9.]+)? \((?:32|64)-bit\)", "exe", "winrar rar unrar", advanced: true, architecture: "x64"),
         new("git", "Git for Windows", "The Git Development Community",
             @"Git(?: version [0-9.]+(?: \(64-bit\))?)?", "exe", "git git-bash git-gui git-remote-https", advanced: true),
         new("sumatrapdf", "SumatraPDF", "Krzysztof Kowalczyk",
@@ -134,18 +151,16 @@ public static class Products
     {
         var profile = Profiles.Single(p => Id.Equals(p.Product, item.ProductId));
         var format = profile.Formats.Length == 1 ? profile.Formats[0] : item.Installer;
-        var language = profile.Localized ? item.Locale + "." : "";
+        var language = string.IsNullOrEmpty(item.Locale) ? "" : item.Locale + ".";
         return $"spm.{profile.Product}.{item.Architecture}.{language}{format}".ToLowerInvariant();
     }
 
     public static List<AppInfo> Catalog()
     {
         var catalog = new List<AppInfo>();
-        var browserLocales = new[] { "it", "en-US" };
-        var neutral = new[] { "" };
         foreach (var profile in Profiles)
         foreach (var arch in new[] { "x64", "x86" })
-        foreach (var locale in profile.Localized ? browserLocales : neutral)
+        foreach (var locale in profile.Locales)
         foreach (var format in profile.Formats)
         {
             if (profile.Architecture.Length > 0 && profile.Architecture != arch) continue;
@@ -170,7 +185,7 @@ public static class Products
     // The OS adapter supplies the registry view and optional measured PE architecture.
     // A contradictory or inaccessible executable cannot be treated as a clean match.
     public static void Identify(AppInfo item, IReadOnlyDictionary<string, AppInfo> catalog,
-        Func<string[], string> inspectImages, bool unifiedReader = false)
+        Func<string[], InstalledImage> inspectImages, bool unifiedReader = false)
     {
         item.ProductId = item.PackageId = item.Channel = item.Locale = "";
         item.LocalOnly = item.Advanced = false;
@@ -191,7 +206,8 @@ public static class Products
         // A VC++ bootstrapper can register either runtime in the 32-bit view.
         // Its own PE header is unrelated to the architecture of the runtime.
         bool runtime = names[0].Product.StartsWith("vcredist140-", StringComparison.Ordinal);
-        var binaryArchitecture = runtime ? "" : inspectImages(ProcessNames(names[0].Product));
+        var image = runtime ? new InstalledImage("") : inspectImages(ProcessNames(names[0].Product));
+        var binaryArchitecture = image.Architecture;
         bool x86 = Regex.IsMatch(item.Name, @"\b(?:x86|32[- ]?bit)\b", MatchOptions);
         bool x64 = Regex.IsMatch(item.Name, @"\b(?:x64|64[- ]?bit)\b", MatchOptions);
         var arch = runtime ? names.Single().Architecture :
@@ -204,7 +220,8 @@ public static class Products
         }
         item.Architecture = arch;
         var profile = names.SingleOrDefault(p => p.Architecture == "" || p.Architecture == arch);
-        if (profile == null || (profile.Product == "googlechrome" && binaryArchitecture == ""))
+        if (profile == null || binaryArchitecture == "" && (profile.Product == "googlechrome" ||
+            profile.Product == "putty" && !x86 && !x64))
         {
             item.Note = "Impossibile confermare l’architettura del prodotto.";
             return;
@@ -214,7 +231,12 @@ public static class Products
             item.Note = "La versione installata o la famiglia di versioni non è supportata.";
             return;
         }
-        item.Locale = profile.Name.Match(item.Name).Groups["language"].Value;
+        if (profile.Product == "winrar" && (binaryArchitecture == "" || !profile.Locales.Contains(image.Locale)))
+        {
+            item.Note = "Impossibile verificare la lingua di WinRAR. Nessun cambio di lingua automatico.";
+            return;
+        }
+        item.Locale = profile.Product == "winrar" ? image.Locale : profile.Name.Match(item.Name).Groups["language"].Value;
         item.ProductId = profile.Product;
         var id = VariantId(item);
         if (!catalog.TryGetValue(id, out var variant) || !Id.Equals(id, variant.PackageId))

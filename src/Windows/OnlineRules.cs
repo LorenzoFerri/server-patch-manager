@@ -36,6 +36,7 @@ internal static class OnlineRules
         ["sumatrapdf"] = new("SumatraPDF.SumatraPDF", 7601, "www.sumatrapdfreader.org/dl/rel/", "-s -install -all-users"),
         ["winscp"] = new("WinSCP.WinSCP", 7601, "sourceforge.net/projects/winscp/files/WinSCP/", Inno + " /ALLUSERS"),
         ["vlc"] = new("VideoLAN.VLC", 7601, "download.videolan.org/pub/videolan/vlc/", "/S"),
+        ["putty"] = new("PuTTY.PuTTY", 7601, "the.earth.li/~sgtatham/putty/"),
         ["winrar"] = new("RARLab.WinRAR", 7601, "www.rarlab.com/rar/", "-s1"),
         ["git"] = new("Git.Git", 14393, "github.com/git-for-windows/git/releases/download/", Inno + " /ALLUSERS"),
         ["firefox"] = new("Mozilla.Firefox", 14393, "download-installer.cdn.mozilla.net/pub/firefox/releases/", "/S /PreventRebootRequired=true"),
@@ -59,7 +60,6 @@ internal static class OnlineRules
         if (app.PerUser || app.LocalOnly || !Rules.TryGetValue(app.ProductId, out var rule))
             throw new NotSupportedException(app.ProductId switch
             {
-                "putty" => "Questo pacchetto richiede la rimozione della versione precedente. Verificalo manualmente.",
                 "jre8" => "Per Java verifica separatamente licenza e procedura di installazione.",
                 _ => "Nessun programma di installazione online approvato per questo prodotto."
             });
@@ -74,7 +74,8 @@ internal static class OnlineRules
                 throw new NotSupportedException("Impossibile identificare la lingua del browser installato.");
             return rule.Id + (app.Locale == "en-US" ? "" : "." + app.Locale);
         }
-        if (app.ProductId == "winrar" && app.Locale == "")
+        if (app.ProductId == "putty") PuttyMsi.CheckVariant(app);
+        if (app.ProductId == "winrar" && (app.Architecture != "x64" || app.Locale is not ("it" or "en")))
             throw new NotSupportedException("Lingua di WinRAR non verificabile. Nessun cambio di lingua automatico.");
         return rule.Id;
     }
@@ -85,6 +86,11 @@ internal static class OnlineRules
             uri.HostNameType != UriHostNameType.Dns || uri.UserInfo != "" || uri.Fragment != "" ||
             !Rules.TryGetValue(app.ProductId, out var rule)) return false;
         string path = uri.GetLeftPart(UriPartial.Path);
+        if (app.ProductId == "putty") return !redirect && PuttyMsi.AllowedUri(app, uri);
+        if (app.ProductId == "winrar")
+            return !redirect && app.Architecture == "x64" && app.Installer == "exe" &&
+                app.Locale is "it" or "en" && uri.Query == "" && uri.Host == "www.rarlab.com" &&
+                Regex.IsMatch(uri.AbsolutePath, @"\A/rar/winrar-x64-[0-9]+" + (app.Locale == "it" ? "it" : "") + @"\.exe\z");
         if (app.ProductId == "vlc") return path.StartsWith(VlcMirror, StringComparison.Ordinal);
         if (path.StartsWith(rule.Origin, StringComparison.Ordinal) ||
             app.ProductId == "7zip" && (path.StartsWith("https://www.7-zip.org/a/", StringComparison.Ordinal) ||
@@ -121,17 +127,25 @@ internal static class OnlineRules
     // An explicitly approved release line avoids accidental migrations to MSIX or preview releases.
     internal static bool VersionInChannel(AppInfo app, string version) =>
         Products.SupportsVersion(app.ProductId, version) &&
+        (app.ProductId != "winrar" || Versions.Parse(version).Major >= 7) &&
         (app.ProductId != "powershell7" || version.StartsWith("7.6.", StringComparison.Ordinal));
 
     internal static PackageInfo Select(AppInfo app, string version, int build, bool os64, string yaml)
     {
         string id = Identifier(app, build, os64);
         if (!VersionInChannel(app, version)) throw new InvalidDataException("Versione del catalogo non valida.");
-        var installers = InstallerManifest.Read(yaml, id, version);
+        return Select(app, version, build, os64, InstallerManifest.Read(yaml, id, version));
+    }
+
+    internal static PackageInfo Select(AppInfo app, string version, int build, bool os64, List<InstallerManifest> installers)
+    {
+        string id = Identifier(app, build, os64);
+        if (!VersionInChannel(app, version)) throw new InvalidDataException("Versione del catalogo non valida.");
         var matches = installers.Where(entry =>
             entry.Architecture == app.Architecture && entry.Scope == "machine" &&
             (entry.InstallerType is "msi" or "wix") == (app.Installer == "msi") &&
-            entry.UpgradeBehavior is "" or "install" && !entry.HasDependencies &&
+            (entry.UpgradeBehavior is "" or "install" ||
+                app.ProductId == "putty" && entry.UpgradeBehavior == "uninstallPrevious") && !entry.HasDependencies &&
             !entry.UnsupportedOSArchitectures.Contains(os64 ? "x64" : "x86", StringComparer.OrdinalIgnoreCase) &&
             MatchesLocale(app, entry)).ToList();
         if (matches.Count != 1)
@@ -155,13 +169,22 @@ internal static class OnlineRules
             !(app.ProductId == "winscp" && url.AbsolutePath.EndsWith("." + app.Installer + "/download", StringComparison.OrdinalIgnoreCase)))
             throw new InvalidDataException("Formato del file del produttore inatteso.");
 
+        if (app.ProductId == "winrar")
+        {
+            var release = Versions.Parse(version);
+            var digits = FormattableString.Invariant($"{release.Major}{release.Minor:00}");
+            if (release.Build != 0 || release.Revision != 0 || selected.InstallerType != "exe" ||
+                url.AbsolutePath != "/rar/winrar-x64-" + digits + (app.Locale == "it" ? "it" : "") + ".exe")
+                throw new InvalidDataException("La versione o la lingua del file WinRAR non corrisponde al manifesto.");
+        }
         string display = selected.DisplayVersion == "" ? version : selected.DisplayVersion;
         if (!Products.SupportsVersion(app.ProductId, display))
             throw new NotSupportedException("Versione non confrontabile con quella registrata in Windows.");
         return new PackageInfo
         {
             Id = app.PackageId, Version = display, CatalogVersion = version, FileName = "installer." + app.Installer,
-            Source = source, Hash = selected.InstallerSha256, Notes = id
+            Source = source, Hash = selected.InstallerSha256,
+            Notes = app.ProductId == "putty" ? PuttyMsi.Approval(app, selected, version) : id
         };
     }
 

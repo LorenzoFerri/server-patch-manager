@@ -120,6 +120,8 @@ public sealed class OnlineUpdates : IOnlineUpdates, IDisposable
         var id = OnlineRules.Identifier(app, build, os64);
         var releases = await ReleasesAsync(app, id, token).ConfigureAwait(false);
         if (releases.Count == 0) throw new NotSupportedException("Nessuna versione stabile compatibile nel catalogo.");
+        if (app.ProductId == "winrar")
+            return await WinRarReleaseAsync(app, id, releases, token).ConfigureAwait(false);
         // A lab may select a prior release only when the product is absent.
         // Upgrades always use the same selection as the shipped application.
         var version = app.Version == "" ? selectFirstInstall(app, releases) : Latest(app, releases);
@@ -145,7 +147,36 @@ public sealed class OnlineUpdates : IOnlineUpdates, IDisposable
         catch (SerializationException ex) { throw new InvalidDataException("Risposta del catalogo non valida.", ex); }
     }
 
+    // WinRAR publishes translations independently under one package ID.
+    // Missing translations are not a release for that language. Any invalid manifest
+    // or ambiguous match must still stop the lookup before it can select a file.
+    private async Task<PackageInfo> WinRarReleaseAsync(AppInfo app, string id, IReadOnlyList<string> releases,
+        CancellationToken token)
+    {
+        var available = new List<PackageInfo>();
+        foreach (var release in releases)
+        {
+            var entries = await ReadInstallersAsync(app, id, release, token).ConfigureAwait(false);
+            if (!entries.Any(entry => entry.InstallerLocale == app.Locale)) continue;
+            var package = OnlineRules.Select(app, release, build, os64, entries);
+            if (app.Version != "" || selectFirstInstall == Latest) return package;
+            available.Add(package);
+            if (available.Count == 2) break;
+        }
+        if (available.Count == 0)
+            throw new NotSupportedException("Nessuna versione di WinRAR disponibile nella lingua selezionata.");
+        var selected = selectFirstInstall(app, available.Select(p => p.CatalogVersion).ToArray());
+        return available.SingleOrDefault(p => p.CatalogVersion == selected)
+            ?? throw new InvalidDataException("Versione di WinRAR non disponibile nella lingua selezionata.");
+    }
+
     private async Task<PackageInfo> ResolveAsync(AppInfo app, string id, string version, CancellationToken token)
+    {
+        var entries = await ReadInstallersAsync(app, id, version, token).ConfigureAwait(false);
+        return OnlineRules.Select(app, version, build, os64, entries);
+    }
+
+    private async Task<List<InstallerManifest>> ReadInstallersAsync(AppInfo app, string id, string version, CancellationToken token)
     {
         if (!OnlineRules.VersionInChannel(app, version))
             throw new InvalidDataException("La versione richiesta non appartiene al canale approvato.");
@@ -155,7 +186,7 @@ public sealed class OnlineUpdates : IOnlineUpdates, IDisposable
         string yaml;
         try { yaml = new UTF8Encoding(false, true).GetString(bytes); }
         catch (DecoderFallbackException ex) { throw new InvalidDataException("Manifesto WinGet non valido.", ex); }
-        return OnlineRules.Select(app, version, build, os64, yaml);
+        return InstallerManifest.Read(yaml, id, version);
     }
 
     internal void CheckInventory(AppChange change, bool installed)
@@ -178,6 +209,7 @@ public sealed class OnlineUpdates : IOnlineUpdates, IDisposable
             throw new InvalidOperationException(installed
                 ? "Windows non ha confermato la versione installata. Verifica il programma."
                 : "Il programma è cambiato. Esegui una nuova ricerca.");
+        if (installed && app.ProductId == "putty") PuttyMsi.VerifyInstalled(change.Target, current);
     }
 
     public async Task ValidateAsync(AppChange change, CancellationToken token)

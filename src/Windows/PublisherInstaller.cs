@@ -22,18 +22,18 @@ internal sealed class PublisherInstaller
     private readonly string root;
     private readonly HttpClient client;
     private readonly Func<ProcessStartInfo, int> run;
-    private readonly Func<int> everythingServicePid;
+    private readonly Func<RunningProcess?> everythingService;
     private readonly Func<string, RunningProcess[]> findProcesses;
 
     internal PublisherInstaller(string root, HttpClient client) : this(root, client, Execute) { }
 
     internal PublisherInstaller(string root, HttpClient client, Func<ProcessStartInfo, int> run,
-        Func<int> everythingServicePid = null, Func<string, RunningProcess[]> findProcesses = null)
+        Func<RunningProcess?> everythingService = null, Func<string, RunningProcess[]> findProcesses = null)
     {
         this.root = root;
         this.client = client;
         this.run = run;
-        this.everythingServicePid = everythingServicePid ?? EverythingServicePid;
+        this.everythingService = everythingService ?? EverythingService;
         this.findProcesses = findProcesses ?? FindProcesses;
     }
 
@@ -50,37 +50,47 @@ internal sealed class PublisherInstaller
         finally { foreach (var process in processes) process.Dispose(); }
     }
 
-    private static int EverythingServicePid()
+    private static RunningProcess? EverythingService()
     {
         using var search = new ManagementObjectSearcher(@"root\cimv2",
-            "SELECT State, ProcessId FROM Win32_Service WHERE Name = 'Everything'");
+            "SELECT Name, State, ProcessId FROM Win32_Service WHERE Name = 'Everything' OR Name = 'Winmgmt'");
         using var services = search.Get();
+        int everythingPid = 0, wmiPid = 0;
         foreach (ManagementBaseObject service in services)
         {
             using (service)
             {
-                if (service["State"] is "Stopped") return 0;
-                if (service["State"] is "Running" && service["ProcessId"] is uint pid && pid > 0)
-                    return checked((int)pid);
-                throw new InvalidOperationException("Verifica lo stato del servizio Everything prima di continuare.");
+                string name = (string)service["Name"];
+                int pid = service["State"] is "Running" && service["ProcessId"] is uint id ? checked((int)id) : 0;
+                if (string.Equals(name, "Winmgmt", StringComparison.OrdinalIgnoreCase)) wmiPid = pid;
+                if (!string.Equals(name, "Everything", StringComparison.OrdinalIgnoreCase)) continue;
+                if (service["State"] is "Stopped") return null;
+                if (pid <= 0)
+                    throw new InvalidOperationException("Verifica lo stato del servizio Everything prima di continuare.");
+                everythingPid = pid;
             }
         }
-        return 0;
+        if (everythingPid == 0) return null;
+        if (wmiPid == 0) throw new InvalidOperationException("Impossibile verificare la sessione dei servizi Windows.");
+        // The service session can have a nonzero ID inside a Windows container.
+        using var wmi = Process.GetProcessById(wmiPid);
+        return new RunningProcess(everythingPid, wmi.SessionId);
     }
 
     internal bool CheckIdle(string productId)
     {
         // Everything 1.4 uses the same executable for its service and its desktop client.
-        int servicePid = productId == "everything" ? everythingServicePid() : 0;
+        var service = productId == "everything" ? everythingService() : null;
         bool matched = false;
         foreach (var name in Products.ProcessNames(productId))
             foreach (var process in findProcesses(name))
             {
-                if (servicePid <= 0 || process.Id != servicePid || process.Session != 0)
+                if (matched || service is not RunningProcess expected ||
+                    process.Id != expected.Id || process.Session != expected.Session)
                     throw new InvalidOperationException($"Chiudi {name} prima di aggiornare l’applicazione.");
                 matched = true;
             }
-        if (servicePid != 0 && !matched)
+        if (service.HasValue && !matched)
             throw new InvalidOperationException("Impossibile identificare il processo del servizio Everything.");
         return matched;
     }
@@ -119,6 +129,7 @@ internal sealed class PublisherInstaller
                 // Deny writes and replacement from verification through installer exit.
                 using var file = File.OpenRead(path);
                 Verify(file, app.Installer, target.Hash);
+                if (app.ProductId == "putty") PuttyMsi.Verify(change, path);
                 bool serviceWasRunning = CheckIdle(app.ProductId);
                 progress?.Invoke(new ProgressEvent
                 {
@@ -139,7 +150,7 @@ internal sealed class PublisherInstaller
                     1641 => "Il programma di installazione ha richiesto il riavvio. Verifica il server manualmente.",
                     _ => $"Il programma di installazione ha restituito il codice {code}. Verifica l’installazione prima di continuare."
                 };
-                if (result.Success && serviceWasRunning && everythingServicePid() <= 0)
+                if (result.Success && serviceWasRunning && !everythingService().HasValue)
                 {
                     result.Success = false;
                     result.RequiredReview = true;

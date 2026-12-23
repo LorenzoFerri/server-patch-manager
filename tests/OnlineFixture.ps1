@@ -26,7 +26,7 @@ $label = if ($Scenario -eq 'upgrade') { 'Install and upgrade' } else { 'Current 
 $results = @("### Windows Server Core $Server · $label", '', '| Variant | Result |', '| --- | --- |')
 $results | Out-File -Encoding utf8 -Append $env:GITHUB_STEP_SUMMARY
 foreach ($variant in $Variants) {
-    if ($variant -notmatch '^spm\.[a-z0-9-]+\.x(86|64)\.(it\.|en-us\.)?(exe|msi)$') { throw "Invalid variant $variant" }
+    if ($variant -notmatch '^spm\.[a-z0-9-]+\.x(86|64)\.(it\.|en\.|en-us\.)?(exe|msi)$') { throw "Invalid variant $variant" }
     Write-Host "::group::$variant"
     $name = 'spm-test-' + [guid]::NewGuid().ToString('N')
     $info = [System.Diagnostics.ProcessStartInfo]::new('docker.exe')

@@ -2,7 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Security.Principal;
+using System.Text;
 using Microsoft.Win32;
 using ServerPatch.Core;
 
@@ -58,11 +60,31 @@ public sealed class WindowsInventory : IInventory
                 Installer = Value(entry, "WindowsInstaller") == "1" ? "msi" : "exe",
                 Architecture = arch
             };
-            Products.Identify(app, variants, processes => InventoryImage.Probe(
-                processes, Value(entry, "InstallLocation"), Value(entry, "DisplayIcon")),
+            Products.Identify(app, variants, processes => processes.Contains("putty")
+                ? PuttyImage(id, arch, app.Installer)
+                : InventoryImage.Probe(processes, Value(entry, "InstallLocation"), Value(entry, "DisplayIcon")),
                 !user && view == RegistryView.Registry64 && IsUnifiedReader(root, id));
             apps.Add(app);
         }
+    }
+
+    [DllImport("msi.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    private static extern int MsiGetComponentPathW(string product, string component, StringBuilder path, ref uint size);
+
+    private static InstalledImage PuttyImage(string product, string arch, string installer)
+    {
+        // PuTTY's MSI uses an installer icon and omits the architecture from its x86 name.
+        // The key path of PuTTY_Component in windows/installer.wxs is the actual putty.exe.
+        if (installer != "msi" || !Guid.TryParseExact(product, "B", out _)) return new InstalledImage("unknown");
+        string component = arch == "x64" ? "{C673C970-25AE-4659-9621-A1FE0598E9DC}" : "{07ACF511-6DF6-4883-AABA-33BC14901324}";
+        var path = new StringBuilder(32768);
+        uint size = (uint)path.Capacity;
+        const int installedLocally = 3;
+        if (MsiGetComponentPathW(product, component, path, ref size) != installedLocally)
+            return new InstalledImage("unknown");
+        var image = InventoryImage.Probe(new[] { "putty" }, "", path.ToString());
+        return image.Architecture == arch ? image : new InstalledImage("unknown");
     }
 
     private static bool IsUnifiedReader(RegistryKey machine, string id)

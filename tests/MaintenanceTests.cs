@@ -643,7 +643,7 @@ internal static class MaintenanceTests
                 Publisher = git ? "The Git Development Community" : "Igor Pavlov",
                 Architecture = onlineArch, Version = installedVersion, Installer = "exe"
             };
-            Products.Identify(item, Products.Catalog().ToDictionary(a => a.Key), _ => onlineArch);
+            Products.Identify(item, Products.Catalog().ToDictionary(a => a.Key), _ => new InstalledImage(onlineArch));
             return new() { item };
         }
 

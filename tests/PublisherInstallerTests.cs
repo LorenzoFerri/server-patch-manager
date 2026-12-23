@@ -189,23 +189,38 @@ internal static class PublisherInstallerTests
                 Source = "https://www.voidtools.com/Everything-1.4.1.1028.x64-Setup.exe"
             }
         };
-        int pid = 0, nextPid = 0, exit = 0;
+        int pid = 0, nextPid = 0, exit = 0, serviceSession = 0, queries = 0;
         var service = new RunningProcess(42, 0);
         var processes = Array.Empty<RunningProcess>();
+        RunningProcess? ReadService()
+        {
+            queries++;
+            return pid > 0 ? new RunningProcess(pid, serviceSession) : null;
+        }
         var installer = new PublisherInstaller(root, client, _ => { pid = nextPid; return exit; },
-            () => pid, name => name == "everything64" ? Array.Empty<RunningProcess>() : processes);
+            ReadService, name => name == "everything64" ? Array.Empty<RunningProcess>() : processes);
         ItemResult Apply() => installer.ApplyAsync(change, null, () => { }).GetAwaiter().GetResult();
         void Block(string reason) => Check.Throws<InvalidOperationException>(() => installer.CheckIdle("everything"), reason);
 
         Check.True(Apply().Success, "The Everything service is optional");
+        Check.Equal(1, queries, "Do not re-query a service that was absent");
         processes = new[] { service };
         Block("Session zero alone does not identify a service");
         pid = 43;
         Block("The service PID must match");
         pid = 42;
+        int previousQueries = queries;
         Check.Throws<InvalidOperationException>(() => installer.CheckIdle("7zip"), "No unrelated service exemption");
+        Check.Equal(previousQueries, queries, "Other applications never query the Everything service");
         processes = new[] { new RunningProcess(pid, 1) };
         Block("An interactive process is never exempt");
+        serviceSession = 1;
+        Check.True(installer.CheckIdle("everything"), "An exact service PID is valid in the Windows container service session");
+        processes = new[] { service };
+        Block("Session zero cannot override the trusted Windows service session");
+        processes = new[] { new RunningProcess(pid, 1), new RunningProcess(43, 1) };
+        Block("No additional client is exempt even in the service session");
+        serviceSession = 0;
         processes = new[] { service, new RunningProcess(43, 2) };
         Block("The service does not exempt a second process");
         processes = Array.Empty<RunningProcess>();
