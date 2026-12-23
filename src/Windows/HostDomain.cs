@@ -24,7 +24,7 @@ internal static class HostDomain
             Uri.CheckHostName(name) != UriHostNameType.Dns ||
             !name.EndsWith("." + domain, StringComparison.OrdinalIgnoreCase) ||
             name.IndexOf('.') != name.Length - domain.Length - 1)
-            throw new InvalidOperationException("Expected a controller in the local DNS domain.");
+            throw new InvalidOperationException("È necessario un controller nel dominio DNS locale.");
     }
 
     internal static bool CurrentReplica(int error, DateTime lastSuccessUtc, DateTime nowUtc) =>
@@ -45,12 +45,12 @@ internal static class HostDomain
             foreach (var name in names) ValidateControllerName(host.Domain, name);
             if (!names.Contains(host.Pdc, comparer) || !names.Contains(localName, comparer) ||
                 names.Distinct(comparer).Count() != all.Length)
-                throw new InvalidOperationException("The directory controller inventory is inconsistent.");
+                throw new InvalidOperationException("L’inventario dei controller di dominio non è coerente.");
 
             host.DomainControllers = all.Length;
             if (new[] { "NTDS", "Netlogon", "DFSR" }.Except(host.RunningServices, comparer).Any() ||
                 new[] { "SYSVOL", "NETLOGON" }.Except(host.Shares, comparer).Any())
-                throw new InvalidOperationException("Directory services or required local shares are unavailable.");
+                throw new InvalidOperationException("I servizi di directory o le condivisioni locali richieste non sono disponibili.");
 
             var local = all.Single(c => comparer.Equals(c.Name, localName));
             CheckDirectory(local, host.Domain, false, all.Length == 1);
@@ -60,7 +60,7 @@ internal static class HostDomain
                 var peers = all.Where(c => c != local).OrderByDescending(c => comparer.Equals(c.Name, host.Pdc))
                     .ThenBy(c => c.Name, comparer);
                 var peer = peers.FirstOrDefault(c => CheckDirectory(c, host.Domain, true, false));
-                if (peer == null) throw new InvalidOperationException("No writable partner is available.");
+                if (peer == null) throw new InvalidOperationException("Nessun controller partner disponibile in scrittura.");
                 host.Partner = peer.Name.ToLowerInvariant();
             }
             host.DomainHealthy = true;
@@ -77,7 +77,7 @@ internal static class HostDomain
         var name = controller.Name;
         ValidateControllerName(domain, name);
         if (Dns.GetHostAddresses(name).Length == 0)
-            throw new InvalidOperationException($"DNS could not resolve {name}.");
+            throw new InvalidOperationException($"Il DNS non è riuscito a risolvere il nome {name}.");
 
         using var root = new DirectoryEntry($"LDAP://{name}/RootDSE", null, null, SecureBind);
         root.RefreshCache(new[] { "defaultNamingContext", "dnsHostName", "isSynchronized", "dsServiceName" });
@@ -85,17 +85,17 @@ internal static class HostDomain
         if (!string.Equals(partition, "DC=" + domain.Replace(".", ",DC="), StringComparison.OrdinalIgnoreCase) ||
             !string.Equals(name, (string)root.Properties["dnsHostName"].Value, StringComparison.OrdinalIgnoreCase) ||
             !bool.TryParse(root.Properties["isSynchronized"].Value?.ToString(), out bool synced) || !synced)
-            throw new InvalidOperationException($"LDAP identity or synchronization failed for {name}.");
+            throw new InvalidOperationException($"Verifica dell’identità LDAP o della sincronizzazione non riuscita per {name}.");
 
         if (alternate)
         {
             var settings = (string)root.Properties["dsServiceName"].Value;
             if (string.IsNullOrWhiteSpace(settings))
-                throw new InvalidOperationException($"The directory service identity is unavailable on {name}.");
+                throw new InvalidOperationException($"Identità del servizio di directory non disponibile su {name}.");
             using var ntds = new DirectoryEntry($"LDAP://{name}/{settings}", null, null, SecureBind);
             ntds.RefreshCache(new[] { "msDS-isRODC" });
             if (ntds.Properties["msDS-isRODC"].Value is not bool readOnly)
-                throw new InvalidOperationException($"Could not verify write capability on {name}.");
+                throw new InvalidOperationException($"Impossibile verificare se {name} consente la scrittura.");
             if (readOnly) return false;
 
             // A share may be empty. Opening its enumeration checks availability without reading files.
@@ -106,11 +106,11 @@ internal static class HostDomain
         var now = DateTime.UtcNow;
         var neighbors = controller.GetReplicationNeighbors(partition);
         if (single != (neighbors.Count == 0) || controller.GetReplicationConnectionFailures().Count != 0)
-            throw new InvalidOperationException($"Replication topology or connectivity failed on {name}.");
+            throw new InvalidOperationException($"Verifica della topologia di replica o della connettività non riuscita su {name}.");
 
         foreach (ReplicationNeighbor neighbor in neighbors)
             if (!CurrentReplica(neighbor.LastSyncResult, neighbor.LastSuccessfulSync.ToUniversalTime(), now))
-                throw new InvalidOperationException($"Domain replication on {name} failed or is stale.");
+                throw new InvalidOperationException($"Replica del dominio su {name} non riuscita o non aggiornata.");
         return true;
     }
 
@@ -118,13 +118,13 @@ internal static class HostDomain
     {
         if (!job.CoordinateDomain || !job.AllowDomainRestart || string.IsNullOrWhiteSpace(job.Id) ||
             !string.Equals(job.Host, Environment.MachineName, StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException("The plan does not authorize domain coordination here.");
+            throw new InvalidOperationException("Il piano non autorizza il coordinamento del dominio su questo server.");
 
         using var domain = Domain.GetComputerDomain();
         using var primary = domain.PdcRoleOwner;
         if (!string.Equals(domain.Name, job.Domain, StringComparison.OrdinalIgnoreCase) ||
             !string.Equals(primary.Name, job.Pdc, StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException("The domain or primary controller changed. Check the lock manually.");
+            throw new InvalidOperationException("Il dominio o il controller primario è cambiato. Verificare manualmente il blocco del riavvio.");
 
         ValidateControllerName(domain.Name, primary.Name);
         var path = $@"\\{primary.Name}\ServerPatch$\restart.lock";
@@ -156,11 +156,11 @@ internal static class HostDomain
         const FileSystemRights rights = FileSystemRights.Read | FileSystemRights.Delete | FileSystemRights.Synchronize;
         using var file = new FileStream(path, FileMode.Open, rights, FileShare.None, 4096, FileOptions.None);
         if (!MatchesOwner(file, owner))
-            throw new InvalidOperationException("The restart lock belongs to a different operation.");
+            throw new InvalidOperationException("Il blocco del riavvio appartiene a un’altra operazione.");
 
         const int fileDispositionInfo = 4;
         byte delete = 1;
         if (!SetFileInformationByHandle(file.SafeFileHandle, fileDispositionInfo, ref delete, sizeof(byte)))
-            throw new Win32Exception(Marshal.GetLastWin32Error(), "Failed to release the restart lock.");
+            throw new Win32Exception(Marshal.GetLastWin32Error(), "Impossibile rilasciare il blocco del riavvio.");
     }
 }

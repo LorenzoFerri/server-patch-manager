@@ -13,7 +13,7 @@ public static class Versions
 
     public static Version Parse(string value)
     {
-        if (!Valid(value)) throw new ArgumentException("Expected a stable numeric version.");
+        if (!Valid(value)) throw new ArgumentException("Inserisci il numero di una versione stabile.");
         var v = Version.Parse(value);
         return new Version(v.Major, v.Minor, Math.Max(v.Build, 0), Math.Max(v.Revision, 0));
     }
@@ -39,14 +39,14 @@ public static class Input
             value.GraceMinutes is < 1 or > 15 || value.ReserveGb is < 10 or > 9999 ||
             value.WindowMinutes is < 30 or > 720 || value.RestartAfterMinutes < 20 ||
             value.RestartAfterMinutes > value.WindowMinutes - 10)
-            throw new ArgumentException("Invalid schedule or reserve. Check maintenance window, restart time and free space.");
+            throw new ArgumentException("Pianificazione o spazio di riserva non validi. Controlla la finestra di manutenzione, l’orario di riavvio e lo spazio libero.");
         if (value.Policies == null || value.Mappings == null || value.Exclusions == null || value.Associations == null ||
             value.CachePath == null || value.OnlineSource != "" && !Source(value.OnlineSource) ||
             value.Exclusions.Any(id => !PackageId(id)) ||
             value.Associations.Any(p => string.IsNullOrWhiteSpace(p.Key) || !PackageId(p.Value)) ||
             value.Policies.Any(p => !PackageId(p.Key) || p.Value?.Bad == null ||
                 p.Value.Good != "" && !Versions.Valid(p.Value.Good) || p.Value.Bad.Any(v => !Versions.Valid(v))))
-            throw new ArgumentException("Invalid source, exclusion, association or version policy.");
+            throw new ArgumentException("Controlla l’origine dei pacchetti, le esclusioni, le associazioni e i criteri per le versioni.");
         Products.Catalog(value.Mappings);
     }
 }
@@ -70,38 +70,38 @@ public static class Timing
     {
         var wall = DateTime.SpecifyKind(local, DateTimeKind.Unspecified);
         if (TimeZoneInfo.Local.IsAmbiguousTime(wall) || TimeZoneInfo.Local.IsInvalidTime(wall))
-            throw new InvalidOperationException("This time is ambiguous or missing due to a time change.");
+            throw new InvalidOperationException("Il cambio dell’ora rende questo orario ambiguo o inesistente. Scegli un altro orario.");
         return TimeZoneInfo.ConvertTimeToUtc(wall).Ticks;
     }
 
     public static void Validate(Job job, long now)
     {
         if (!job.Deferred && (job.RestartUtc != 0 || job.EarlyRestart))
-            throw new InvalidOperationException("Immediate maintenance cannot request a restart.");
+            throw new InvalidOperationException("La manutenzione immediata non può richiedere un riavvio.");
         if (job.Deferred && (job.StartUtc < now + Minute || job.StartUtc > now + 14 * TimeSpan.TicksPerDay ||
             job.StartUtc % TimeSpan.TicksPerSecond != 0))
-            throw new InvalidOperationException("Schedule between one minute and fourteen days in advance.");
+            throw new InvalidOperationException("Pianifica l’intervento con un anticipo compreso tra un minuto e 14 giorni.");
         var window = job.EndUtc - job.StartUtc;
         if (window < 30 * Minute || window > 720 * Minute)
-            throw new InvalidOperationException("Choose a window of 30 minutes to 12 hours.");
+            throw new InvalidOperationException("Scegli una finestra di manutenzione da 30 minuti a 12 ore.");
         if (job.RestartUtc != 0 && (job.RestartUtc < job.StartUtc + 20 * Minute ||
             job.RestartUtc > job.EndUtc - 10 * Minute || job.RestartUtc % Minute != 0) ||
             job.EarlyRestart && job.RestartUtc == 0)
-            throw new InvalidOperationException("Allow 20 minutes before and 10 after restart. Choose a whole minute.");
+            throw new InvalidOperationException("Riserva almeno 20 minuti prima del riavvio e 10 dopo. Scegli un orario con i secondi a zero.");
     }
 
     public static void CheckMargin(Job job, long now)
     {
         long limit = job.RestartUtc == 0 ? job.EndUtc : job.RestartUtc;
         if (limit - now < (job.Updates.Count == 0 ? 10 : 15) * Minute)
-            throw new InvalidOperationException("Insufficient time left to begin another installation.");
+            throw new InvalidOperationException("Il tempo rimasto non basta per avviare un’altra installazione.");
     }
 
     public static long RestartSlot(Job job, long now)
     {
         var slot = job.EarlyRestart ? (1 + (now + Minute - 1) / Minute) * Minute : job.RestartUtc;
         if (slot <= now || slot > job.RestartUtc)
-            throw new InvalidOperationException("The authorized restart time has passed or the notice period is too short.");
+            throw new InvalidOperationException("L’orario di riavvio autorizzato è trascorso o il preavviso è troppo breve.");
         return slot;
     }
 }

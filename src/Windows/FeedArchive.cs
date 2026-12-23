@@ -29,7 +29,7 @@ public sealed class FeedArchive : IFeed
     {
         string root = string.IsNullOrEmpty(cachePath) ? Path.Combine(store.Root, "Feed") : cachePath;
         if (!Path.IsPathRooted(root) || root.Contains(";"))
-            throw new ArgumentException("Select a single local feed path.");
+            throw new ArgumentException("Seleziona un solo percorso locale per l’archivio.");
         return StoreDirectory.Create(root);
     }
 
@@ -43,13 +43,13 @@ public sealed class FeedArchive : IFeed
         try { digest = StoreJson.Read<string>(Path.Combine(root, Pointer), true, 512); }
         catch (FileNotFoundException)
         {
-            return new FeedSnapshot { Message = "The local feed is empty. Import approved packages to begin." };
+            return new FeedSnapshot { Message = "L’archivio locale è vuoto. Importa i pacchetti approvati per iniziare." };
         }
         if (!Regex.IsMatch(digest, @"\A[0-9A-F]{64}\z"))
-            throw new InvalidDataException("Invalid feed identifier.");
+            throw new InvalidDataException("Identificativo dell’archivio non valido.");
         var active = FeedFiles.Read(Path.Combine(root, digest), true, token, report, dependencies);
         if (active.Hash != digest)
-            throw new InvalidDataException("The protected feed differs from the approved manifest.");
+            throw new InvalidDataException("Il contenuto dell’archivio protetto non corrisponde all’indice approvato.");
         return active;
     }
 
@@ -65,19 +65,19 @@ public sealed class FeedArchive : IFeed
 
         if (!request.Confirmed && request.Action is FeedAction.Import or FeedAction.Collect
             or FeedAction.Prune or FeedAction.ChangeVolume)
-            throw new InvalidOperationException("Confirm the proposed feed change first.");
+            throw new InvalidOperationException("Prima di continuare, conferma la modifica all’archivio.");
 
         if (request.Action == FeedAction.ChangeVolume)
         {
             if (request.Path.Length > 0 && (request.Path.Length != 3 || request.Path[1] != ':' ||
                 request.Path[2] != Path.DirectorySeparatorChar || !char.IsLetter(request.Path[0])))
-                throw new ArgumentException(@"Select a local drive root such as D:\.");
+                throw new ArgumentException(@"Seleziona la radice di un’unità locale, ad esempio D:\.");
             string cachePath = request.Path.Length == 0 ? "" :
                 Path.Combine(request.Path, "ServerPatchFeed");
             var selected = Open(OpenRoot(cachePath), token, progress, null);
             settings.CachePath = cachePath;
             store.SaveSettings(settings);
-            selected.Message = "Feed location changed. Packages remain on their original volume.";
+            selected.Message = "Percorso dell’archivio modificato. I pacchetti restano sull’unità di origine.";
             return selected;
         }
 
@@ -93,7 +93,7 @@ public sealed class FeedArchive : IFeed
             case FeedAction.Import:
                 var incoming = FeedFiles.Read(request.Path, false, token, progress);
                 if (!string.Equals(incoming.Hash, request.Hash?.Trim(), StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidDataException("Supply the SHA-256 of SHA256SUMS through a trusted channel.");
+                    throw new InvalidDataException("Inserisci l’impronta SHA-256 del file SHA256SUMS ricevuta tramite un canale affidabile.");
                 return Publish(root, current, current.Packages.Concat(incoming.Packages), settings.ReserveGb, progress, token);
             case FeedAction.Collect:
                 return Collect(root, current, request, settings, progress, token);
@@ -109,11 +109,11 @@ public sealed class FeedArchive : IFeed
         Action<ProgressEvent> progress, CancellationToken token)
     {
         if (current.Packages.Count == 0)
-            throw new InvalidOperationException("There are no packages to export.");
+            throw new InvalidOperationException("Nessun pacchetto da esportare.");
         var parent = new DirectoryInfo(path);
         StoreDirectory.CheckParents(parent);
         if (string.Equals(parent.FullName.TrimEnd(Path.DirectorySeparatorChar), current.Path, StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException("Choose an export folder outside the active feed.");
+            throw new InvalidOperationException("Scegli una cartella di esportazione esterna all’archivio attivo.");
         var destination = Path.Combine(parent.FullName, "Feed-" + Guid.NewGuid().ToString("N"));
         var staging = destination + ".partial";
         Directory.CreateDirectory(staging);
@@ -129,7 +129,7 @@ public sealed class FeedArchive : IFeed
 
         current.Path = destination;
         foreach (var package in current.Packages) package.Source = destination;
-        current.Message = "Exported packages only. Send the SHA-256 of SHA256SUMS separately.";
+        current.Message = "Sono stati esportati solo i pacchetti. Invia separatamente l’impronta SHA-256 del file SHA256SUMS.";
         return current;
     }
 
@@ -138,13 +138,13 @@ public sealed class FeedArchive : IFeed
     {
         var source = settings.OnlineSource;
         if (!Input.Source(source) || (!string.IsNullOrEmpty(request.Source) && request.Source != source))
-            throw new InvalidOperationException("Select the configured HTTPS Chocolatey source.");
+            throw new InvalidOperationException("Seleziona l’origine HTTPS configurata per Chocolatey.");
         var allowed = new HashSet<string>(Products.Catalog(settings.Mappings).Where(p => !p.LocalOnly)
             .SelectMany(p => new[] { p.PackageId, p.UpstreamId }), StringComparer.OrdinalIgnoreCase);
         if (request.Packages.Count == 0 || request.Packages.Count > FeedPackage.MaxCount ||
             request.Packages.Any(p => !Input.PackageId(p.Id) || !allowed.Contains(p.Id) || !Versions.Valid(p.Version)
                 || !string.IsNullOrEmpty(p.Source) && p.Source != source))
-            throw new InvalidOperationException("Select explicit stable versions of supported online products.");
+            throw new InvalidOperationException("Indica la versione stabile da scaricare per ciascun prodotto supportato.");
 
         string staging = StoreDirectory.Create(Path.Combine(root, Guid.NewGuid().ToString("N")));
         try
@@ -155,7 +155,7 @@ public sealed class FeedArchive : IFeed
             foreach (var item in request.Packages)
             {
                 token.ThrowIfCancellationRequested();
-                FeedFiles.Notify(progress, "Internalize", item.Id, done++, request.Packages.Count);
+                FeedFiles.Notify(progress, "Preparazione dei pacchetti offline", item.Id, done++, request.Packages.Count);
                 if (packages.Any(p => SameId(p.Id, item.Id) && Versions.Same(p.Version, item.Version)))
                     continue;
 
@@ -165,11 +165,11 @@ public sealed class FeedArchive : IFeed
                     "--source=" + source, "--output-directory=" + output, "--internalize",
                     "--cache-location=" + cache, "--limit-output", "--no-progress", "--yes");
                 if (result.ExitCode != 0)
-                    throw new InvalidOperationException($"Chocolatey download failed for {item.Id} ({result.ExitCode}). " +
-                        "Package Internalizer requires Chocolatey for Business or MSP.");
+                    throw new InvalidOperationException($"Chocolatey non ha potuto scaricare {item.Id} (codice {result.ExitCode}). " +
+                        "Package Internalizer richiede Chocolatey for Business o MSP.");
                 var batch = FeedFiles.Read(output, false, token);
                 if (!batch.Packages.Any(p => SameId(p.Id, item.Id) && Versions.Same(p.Version, item.Version)))
-                    throw new InvalidDataException("Chocolatey did not supply the requested package version.");
+                    throw new InvalidDataException("Chocolatey non ha fornito la versione richiesta del pacchetto.");
                 packages.AddRange(batch.Packages);
             }
             return Publish(root, current, packages, settings.ReserveGb, progress, token);
@@ -208,7 +208,7 @@ public sealed class FeedArchive : IFeed
         var next = FeedFiles.Describe(packages);
         if (next.Packages.Count == 0 || previous.Hash == next.Hash)
         {
-            previous.Message = "The feed is unchanged.";
+            previous.Message = "L’archivio è rimasto invariato.";
             return previous;
         }
 
@@ -218,7 +218,7 @@ public sealed class FeedArchive : IFeed
             // A previous run may have stopped after the directory move but before committing the pointer.
             var existing = FeedFiles.Read(destination, true, token, progress);
             if (existing.Hash != next.Hash)
-                throw new InvalidDataException("A previous generation with unexpected content requires review.");
+                throw new InvalidDataException("Controlla la versione precedente dell’archivio. Il contenuto è diverso da quello previsto.");
         }
         else
         {
@@ -238,13 +238,13 @@ public sealed class FeedArchive : IFeed
         StoreJson.Commit(Path.Combine(root, Pointer), stream => StoreJson.Write(stream, next.Hash));
         next.Path = destination;
         foreach (var item in next.Packages) item.Source = destination;
-        next.Message = "Published the verified feed. Only reviewed offline packages should be installed.";
+        next.Message = "Archivio verificato e pubblicato. Installa solo pacchetti offline già controllati.";
         if (previous.Path.Length > 0)
         {
             try { Directory.Delete(previous.Path, true); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
-                next.Message += " Previous generation still in use. Review storage at " + previous.Path;
+                next.Message += " La versione precedente è ancora in uso. Controlla la cartella " + previous.Path;
             }
         }
         return next;

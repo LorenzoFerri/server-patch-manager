@@ -10,9 +10,15 @@ namespace ServerPatch.Desktop;
 internal sealed class Inventory
 {
     private readonly MainWindow window;
-    private readonly ItemTable<UpdateEvent> events = new("Windows Update history");
-    public ItemTable<AppRow> Apps { get; } = new("Application inventory", r => r.Offer != null);
-    public ItemTable<Patch> Patches { get; } = new("Windows Update offers", p => p.Allowed);
+    private readonly ItemTable<UpdateEvent> events = new("Cronologia di Windows Update");
+    private bool online = true;
+    private string windowsResult, appsResult;
+    private bool windowsFailed, appsFailed;
+    public string ScanSummary => string.Join(Environment.NewLine,
+        new[] { windowsResult, appsResult }.Where(text => !string.IsNullOrEmpty(text)));
+    public bool Incomplete => windowsFailed || appsFailed;
+    public ItemTable<AppRow> Apps { get; } = new("Inventario delle applicazioni", r => r.Offer != null && !r.LookupFailed);
+    public ItemTable<Patch> Patches { get; } = new("Aggiornamenti di Windows", p => p.Allowed);
     public Control Windows { get; }
     public Control Applications { get; }
     public Control Diagnostics { get; }
@@ -20,90 +26,149 @@ internal sealed class Inventory
     public Inventory(MainWindow window)
     {
         this.window = window;
-        Patches.Column("KB", 85, p => p.Kb).Column("Update", 330, p => p.Title)
-            .Column("Category", 110, p => p.Category).Column("Selection", 160, p => p.Reason)
-            .Column("Revision", 75, p => p.Revision);
+        Patches.Column("KB", 85, p => p.Kb).Column("Aggiornamento", 330, p => p.Title)
+            .Column("Categoria", 110, p => Italian.Category(p.Category)).Column("Disponibilità", 165, p => p.Reason)
+            .Column("Revisione", 90, p => p.Revision);
         Patches.Activated += PatchDetail;
         Windows = Ui.Layout(Patches, Ui.Row(
-            window.Command("Scan Windows", Scan, true),
-            Ui.Button("Select visible non-SQL", () => Patches.CheckVisible(p => !p.Sql)),
-            Ui.Button("Clear all", Patches.UncheckAll), Ui.Button("Details and terms", PatchDetail),
-            Ui.Button("Review plan", () => window.ShowPage(Page.Plan))));
+            window.Command("Scansiona Windows", () => Scan(combined: false), true),
+            Ui.Button("Seleziona visibili non SQL", () => Patches.CheckVisible(p => !p.Sql)),
+            Ui.Button("Deseleziona tutto", Patches.UncheckAll), Ui.Button("Dettagli e condizioni", PatchDetail),
+            Ui.Button("Rivedi piano", () => window.ShowPage(Page.Plan))));
 
-        Apps.Column("Application", 185, r => r.App.Name).Column("Installed", 92, r => r.App.Version, version: true)
-            .Column("Available", 92, r => r.Available, version: true).Column("Arch", 60, r => r.App.Architecture)
-            .Column("Status", 190, r => r.Status).Column("Publisher", 125, r => r.App.Publisher)
-            .Column("Confirmed", 92, r => r.Good, version: true).Column("Tracking", 100, r => r.Association);
+        Apps.Column("Applicazione", 185, r => r.App.Name).Column("Installata", 94, r => r.App.Version, version: true)
+            .Column("Disponibile", 108, r => r.Available, version: true).Column("Arch.", 65, r => Architecture(r.App))
+            .Column("Stato", 190, r => r.Status).Column("Produttore", 125, r => r.App.Publisher)
+            .Column("Confermata", 112, r => r.Good, version: true).Column("ID monitorato", 125, r => r.Association);
         Apps.Activated += AppDetail;
         Applications = Ui.Layout(Apps, Ui.Row(
-            window.Command("Check archive", Local, true, true),
-            window.Command("Check online", () => Discover(true), cancellable: true),
-            Ui.Button("Select visible standard updates",
-                () => Apps.CheckVisible(r => !r.App.Advanced && r.Offer.Action == PackageAction.Update)),
-            Ui.Button("Clear all", Apps.UncheckAll), Ui.Button("Details", AppDetail),
-            Ui.Button("Review plan", () => window.ShowPage(Page.Plan))),
-            Ui.Row(window.Command("Confirm version", () => Rule(RuleAction.Confirm)),
-                window.Command("Suspend version", () => Rule(RuleAction.Suspend)),
-                window.Command("Resume offers", () => Rule(RuleAction.Resume)),
-                window.Command("Track ID", Associate)));
+            window.Command("Cerca online", () => Discover(true), true, true),
+            Ui.Button("Seleziona standard visibili", () => Apps.CheckVisible(Standard)),
+            Ui.Button("Deseleziona tutto", Apps.UncheckAll), Ui.Button("Dettagli", AppDetail),
+            Ui.Button("Rivedi piano", () => window.ShowPage(Page.Plan))),
+            Ui.Row(window.Command("Cerca nell’archivio", () => Discover(false), cancellable: true),
+                window.Command("Conferma versione", () => Rule(RuleAction.Confirm)),
+                window.Command("Sospendi versione", () => Rule(RuleAction.Suspend)),
+                window.Command("Riprendi aggiornamenti", () => Rule(RuleAction.Resume)),
+                window.Command("Associa ID", Associate)));
 
-        events.Column("Local time", 145, e => Summary.When(e.Utc)).Column("Update", 285, e => e.Title)
-            .Column("Operation", 100, e => e.Operation).Column("Result", 110, e => e.Result)
-            .Column("Later success", 145, e => Summary.When(e.LaterSuccessUtc))
-            .Column("Code", 95, e => e.Code).Column("Client", 140, e => e.Client);
-        events.Activated += () => _ = window.Run("Event details", EventDetail);
-        var hideDefinitions = Ui.Check("Hide Defender updates (KB2267602, KB4052623)");
+        events.Column("Ora locale", 145, e => Summary.When(e.Utc)).Column("Aggiornamento", 285, e => e.Title)
+            .Column("Operazione", 132, e => DisplayText.Operation(e.Operation)).Column("Esito", 125, e => DisplayText.Result(e.Result))
+            .Column("Risolto il", 145, e => Summary.When(e.LaterSuccessUtc))
+            .Column("Codice", 95, e => e.Code).Column("Client", 140, e => e.Client);
+        events.Activated += () => _ = window.Run("Dettagli evento", EventDetail);
+        var hideDefinitions = Ui.Check("Nascondi aggiornamenti di Defender (KB2267602, KB4052623)");
         var history = new List<UpdateEvent>();
         void DisplayHistory() => events.LoadRows(history.Where(e => !hideDefinitions.Checked || !e.DefinitionUpdate));
         hideDefinitions.CheckedChanged += (_, _) => DisplayHistory();
         Diagnostics = Ui.Layout(events, Ui.Row(
-            window.Command("Read update history", async () =>
+            window.Command("Carica cronologia", async () =>
             {
                 history = await window.Service.UpdateHistoryAsync();
                 DisplayHistory();
             }, true),
-            window.Command("Event details", EventDetail),
-            window.Command("Diagnose restart", async () => Dialogs.Review(window, "Restart diagnostics",
+            window.Command("Dettagli evento", EventDetail),
+            window.Command("Diagnostica riavvio", async () => Dialogs.Review(window, "Diagnostica del riavvio",
                 string.Join(Environment.NewLine, await window.Service.DiagnoseAsync()))), hideDefinitions));
     }
 
+    private static string Architecture(AppInfo app) =>
+        app.Architecture is "unknown" or "" ? "N/D" : app.Architecture;
+
     public void Clear()
     {
+        windowsResult = appsResult = null;
+        windowsFailed = appsFailed = false;
         Apps.LoadRows(Array.Empty<AppRow>());
         Patches.LoadRows(Array.Empty<Patch>());
     }
 
-    private async Task Scan()
+    private static bool Standard(AppRow row) =>
+        !row.App.Advanced && !row.App.LocalOnly && !row.Offer.AllowMissing &&
+        row.Offer.Action is PackageAction.Online or PackageAction.Update;
+
+    public async Task CheckAll()
     {
-        Patches.LoadRows(Array.Empty<Patch>());
-        Patches.LoadRows(await window.Service.ScanAsync());
+        // A combined scan replaces both previous lists. No old filters or approvals apply.
+        Patches.ClearFilter();
+        Apps.ClearFilter();
+        var windows = Scan(combined: true);
+        await Discover(true, combined: true);
+        if (!windows.IsCompleted)
+            window.Progress.Report(new ProgressEvent { Stage = "Windows Update", Message = "Verifica dell’origine configurata" });
+        await windows;
+        Patches.CheckVisible(p => !p.Sql && !p.Exclusive);
+        Apps.CheckVisible(r => r.Offer.Action == PackageAction.Online && Standard(r));
+        window.ShowPage(Page.Plan);
     }
 
-    private Task Local() => Discover(false);
-
-    private async Task Discover(bool online)
+    private async Task Scan(bool combined)
     {
+        windowsResult = null;
+        windowsFailed = false;
+        Patches.LoadRows(Array.Empty<Patch>());
+        List<Patch> patches;
+        try { patches = await window.Service.ScanAsync(); }
+        catch (Exception ex) when (combined && ex is not OutOfMemoryException)
+        {
+            windowsFailed = true;
+            windowsResult = "Ricerca di Windows Update non riuscita. " + ex.Message;
+            return;
+        }
+        Patches.LoadRows(patches);
+        int eligible = patches.Count(p => p.Allowed);
+        int separate = patches.Count(p => p.Allowed && (p.Sql || p.Exclusive));
+        windowsResult = $"Windows Update    Installabili {eligible} (di cui SQL o esclusivi {separate})    Bloccati {patches.Count - eligible}";
+    }
+
+    private async Task Discover(bool checkOnline, bool combined = false)
+    {
+        online = checkOnline;
+        appsResult = null;
+        appsFailed = false;
         Apps.LoadRows(Array.Empty<AppRow>());
-        Apps.LoadRows(await window.Service.AppsAsync(online, window.Progress, window.Token));
+        List<AppRow> rows;
+        try { rows = await window.Service.AppsAsync(online, window.Progress, window.Token); }
+        catch (Exception ex) when (combined && ex is not OutOfMemoryException)
+        {
+            appsFailed = true;
+            appsResult = "Verifica delle applicazioni non riuscita. " + ex.Message;
+            return;
+        }
+        Apps.LoadRows(rows);
+        int failed = rows.Count(r => r.LookupFailed);
+        appsFailed = failed > 0;
+        string source = online ? "Applicazioni" : "Archivio Chocolatey";
+        var offered = rows.Where(r => r.Offer != null && !r.LookupFailed).ToList();
+        appsResult = $"{source}    Disponibili {offered.Count} (di cui avanzati {offered.Count(r => r.App.Advanced)})    App rilevate {rows.Count}";
+        if (appsFailed) appsResult += $"\nRicerche non riuscite    {failed}. Vedi i dettagli in Applicazioni.";
     }
 
     private async Task Rule(RuleAction action)
     {
         var app = Apps.RequireRow().App;
-        if (!Dialogs.Review(window, $"{action} · {app.Name}",
-            $"Change the policy for {app.PackageId} on this server.\r\nInstalled version {app.Version}", action.ToString())) return;
+        var label = Italian.RuleActionName(action);
+        var message = action switch
+        {
+            RuleAction.Confirm => "Contrassegna la versione installata come verificata e riattiva gli aggiornamenti.",
+            RuleAction.Suspend => "Segnala questa versione come problematica e sospendi gli aggiornamenti dell’applicazione.",
+            RuleAction.Resume => "Riattiva gli aggiornamenti. Le versioni segnalate restano escluse.",
+            _ => throw new ArgumentOutOfRangeException(nameof(action), "Azione non riconosciuta.")
+        };
+        if (!Dialogs.Review(window, $"{label} · {app.Name}",
+            $"{message}\n\nPacchetto    {app.PackageId}\nVersione installata    {app.Version}", label)) return;
         await window.Service.SetPolicyAsync(app, action);
-        await Local();
+        await Discover(online);
     }
 
     private async Task Associate()
     {
         var row = Apps.RequireRow();
-        string id = Dialogs.Prompt(window, $"Track {row.App.Name}",
-            "Chocolatey ID for monitoring only. Leave empty to remove the association.", row.Association);
+        string id = Dialogs.Prompt(window, $"Associa un ID a {row.App.Name}",
+            "ID Chocolatey per il solo monitoraggio. Lascia vuoto per rimuovere l’associazione.", row.Association);
         if (id == null) return;
         await window.Service.AssociateAsync(row.App, id);
-        await Local();
+        await Discover(online);
     }
 
     private void AppDetail()
@@ -111,12 +176,30 @@ internal sealed class Inventory
         var row = Apps.Current;
         if (row == null) return;
         var a = row.App;
-        Dialogs.Review(window, a.Name,
-            $"{a.Publisher}    {a.Version}    {a.Architecture}    {a.Locale}    {a.Channel}    {a.Installer}\n" +
-            $"Scope    {(a.PerUser ? "Current user" : "Machine")}\nProduct    {a.ProductId}\n" +
-            $"Package    {a.PackageId}\nUpstream    {a.UpstreamId}\nTracked ID    {row.Association}\n" +
-            $"Advanced    {a.Advanced}\nLocal only    {a.LocalOnly}\n{a.Note}\n{row.Status}\n" +
-            (row.Offer == null ? "" : Summary.Change(row.Offer)));
+        var channel = a.Channel switch { "stable" => "Stabile", "esr" => "ESR", _ => a.Channel };
+        var details = new List<string> { row.Status };
+        if (a.Note.Length > 0 && !row.Status.Contains(a.Note)) details.Add(a.Note);
+        details.Add("");
+        void Field(string label, string value)
+        {
+            if (!string.IsNullOrWhiteSpace(value)) details.Add($"{label}    {value}");
+        }
+        Field("Produttore", a.Publisher);
+        Field("Versione installata", a.Version);
+        Field("Versione disponibile", row.Available);
+        Field("Versione confermata", row.Good);
+        Field("Installazione", a.PerUser ? "Utente corrente" : "Tutti gli utenti");
+        Field("Architettura", Architecture(a));
+        Field("Lingua", a.Locale);
+        Field("Canale", channel);
+        Field("Formato", a.Installer.ToUpperInvariant());
+        Field("Prodotto", a.ProductId);
+        Field("Pacchetto", a.PackageId);
+        Field("ID originale", a.UpstreamId);
+        Field("ID monitorato", row.Association);
+        if (a.ProductId != "") Field("Aggiornamento avanzato", DisplayText.YesNo(a.Advanced));
+        if (row.Offer != null) details.Add("\n" + Summary.Change(row.Offer));
+        Dialogs.Review(window, a.Name, string.Join("\n", details));
     }
 
     private void PatchDetail()

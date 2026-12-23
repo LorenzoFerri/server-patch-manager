@@ -1,0 +1,177 @@
+using System;
+using System.IO;
+using System.Net;
+using System.Net.Http;
+using System.Security.Cryptography;
+using System.Security.Principal;
+using System.Threading;
+using System.Threading.Tasks;
+using ServerPatch.Core;
+using ServerPatch.Windows;
+
+namespace ServerPatch.Tests;
+
+internal static class PublisherInstallerTests
+{
+    private const string Source = "https://www.7-zip.org/a/7z2501-x64.exe";
+    private const string Release = "https://github.com/ip7z/7zip/releases/download/25.01/7z2501-x64.exe";
+
+    private sealed class Endpoint : HttpMessageHandler
+    {
+        public int Calls;
+        public Func<Uri, HttpResponseMessage> Reply;
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            Calls++;
+            return Task.FromResult(Reply(request.RequestUri));
+        }
+    }
+
+    private static HttpResponseMessage Redirect(string url) => new(HttpStatusCode.Redirect)
+    {
+        Headers = { Location = new Uri(url, UriKind.RelativeOrAbsolute) }
+    };
+
+    private static HttpResponseMessage Download(byte[] bytes) =>
+        new(HttpStatusCode.OK) { Content = new ByteArrayContent(bytes) };
+
+    private static string Hash(byte[] bytes)
+    {
+        using var sha = SHA256.Create();
+        return BitConverter.ToString(sha.ComputeHash(bytes)).Replace("-", "").ToLowerInvariant();
+    }
+
+    public static void Run()
+    {
+        var msi = new AppInfo { ProductId = "7zip", Installer = "msi", Architecture = "x64" };
+        var file = Path.Combine(Path.GetTempPath(), "test folder", "installer.msi");
+        var command = PublisherInstaller.Command(msi, file);
+        Check.True(command.FileName == Path.Combine(Environment.SystemDirectory, "msiexec.exe") &&
+            command.Arguments == $"/i \"{file}\" {OnlineRules.Arguments(msi)}" && !command.UseShellExecute,
+            "MSI uses the native system executable and one quoted path");
+
+        if (Environment.OSVersion.Platform == PlatformID.Win32NT)
+        {
+            using var user = WindowsIdentity.GetCurrent();
+            if (!new WindowsPrincipal(user).IsInRole(WindowsBuiltInRole.Administrator))
+            {
+                Console.WriteLine("Publisher staging checks require an elevated Windows runner.");
+                return;
+            }
+        }
+        var root = StoreDirectory.Create(Path.Combine(Path.GetTempPath(), "Publisher tests " + Guid.NewGuid().ToString("N")));
+        try { Exercise(root); }
+        finally { Directory.Delete(root, true); }
+    }
+
+    private static void Exercise(string root)
+    {
+        // Reuse the harness as PE data. No live HTTP request or process launch.
+        var image = File.ReadAllBytes(typeof(PublisherInstallerTests).Assembly.Location);
+        var target = new PackageInfo
+        {
+            Id = "7zip.7zip", Version = "25.01", Hash = Hash(image), Source = Source, FileName = "installer.exe"
+        };
+        var app = new AppInfo { Name = "7-Zip", ProductId = "7zip", Installer = "exe", Architecture = "x64" };
+        var change = new AppChange { Before = app, Target = target, Action = PackageAction.Online };
+        var endpoint = new Endpoint();
+        using var client = new HttpClient(endpoint);
+        int admissions = 0, launches = 0, exit = 3010;
+        var installer = new PublisherInstaller(root, client, start =>
+        {
+            launches++;
+            Check.Equal(launches, admissions, "Guard runs before every launch");
+            Check.True(!start.UseShellExecute && start.CreateNoWindow && start.Arguments == OnlineRules.Arguments(app)
+                && start.FileName == Path.Combine(start.WorkingDirectory, "installer.exe"), "Only locally configured switches");
+            StoreDirectory.VerifyFile(start.FileName);
+            Check.Throws<IOException>(() => File.OpenWrite(start.FileName).Dispose(), "Read lock excludes writers");
+            if (exit < 0) throw new IOException("Uncertain process outcome");
+            return exit;
+        });
+        ItemResult Apply() => installer.ApplyAsync(change, null, () => admissions++).GetAwaiter().GetResult();
+        void Blocked()
+        {
+            Check.Throws<InvalidDataException>(() => Apply(), "Reject unsafe installer input");
+            Check.True(admissions == 0 && launches == 0 && Directory.GetFileSystemEntries(root).Length == 0,
+                "Invalid data never reach the maintenance boundary or leave staging files");
+        }
+
+        target.FileName = "../installer.exe";
+        Blocked();
+        target.FileName = "installer.exe";
+        target.Hash = new string('z', 64);
+        Blocked();
+        target.Hash = Hash(image);
+        target.Source = "http://www.7-zip.org/a/7z2501-x64.exe";
+        Blocked();
+        target.Source = Source;
+        client.DefaultRequestHeaders.Add("Cookie", "test=1");
+        Check.Throws<InvalidOperationException>(() => Apply(), "Keep credentials off publisher hosts");
+        client.DefaultRequestHeaders.Remove("Cookie");
+        Check.Equal(0, endpoint.Calls, "Reject untrusted inputs before download");
+        foreach (var url in new[] { "http://www.7-zip.org/unsafe", "https://example.org/installer.exe",
+            "https://user:pass@www.7-zip.org/installer.exe", "https://127.0.0.1/installer.exe" })
+        {
+            int initial = endpoint.Calls;
+            endpoint.Reply = _ => Redirect(url);
+            Blocked();
+            Check.Equal(initial + 1, endpoint.Calls, "Never follow a rejected redirect");
+        }
+        endpoint.Reply = _ => Redirect(Source);
+        Blocked();
+        endpoint.Reply = _ => throw new HttpRequestException("Transport failure");
+        Check.True(Check.Throws<IOException>(() => Apply(), "Transport error").Message.Contains("Verifica rete"),
+            "Provide local connection guidance independent of the OS language");
+        endpoint.Reply = _ => new HttpResponseMessage(HttpStatusCode.PartialContent);
+        Check.True(Check.Throws<IOException>(() => Apply(), "Partial response").Message.Contains("206"),
+            "Keep the HTTP status for troubleshooting");
+        endpoint.Reply = _ => Download(Array.Empty<byte>());
+        Blocked();
+        foreach (long length in new[] { image.Length + 1L, (1L << 30) + 1 })
+        {
+            endpoint.Reply = _ =>
+            {
+                var response = Download(image);
+                response.Content.Headers.ContentLength = length;
+                return response;
+            };
+            Blocked();
+        }
+        endpoint.Reply = _ => Download(image);
+        target.Hash = new string('0', 64);
+        Blocked();
+        foreach (var invalid in new[] { new byte[120], File.ReadAllBytes(typeof(PublisherInstaller).Assembly.Location) })
+        {
+            target.Hash = Hash(invalid);
+            endpoint.Reply = _ => Download(invalid);
+            Blocked();
+        }
+
+        target.Hash = Hash(image);
+        if (Environment.OSVersion.Platform == PlatformID.Win32NT)
+        {
+            target.Source = Source.Replace(".exe", ".msi");
+            app.Installer = "msi";
+            target.FileName = "installer.msi";
+            endpoint.Reply = _ => Download(image);
+            Blocked();
+            target.Source = Source;
+            app.Installer = "exe";
+            target.FileName = "installer.exe";
+        }
+        endpoint.Reply = url => url.AbsoluteUri == Source ? Redirect(Release) : Download(image);
+        Check.Throws<InvalidOperationException>(() => installer.ApplyAsync(change, null,
+            () => throw new InvalidOperationException("Maintenance window expired")).GetAwaiter().GetResult(),
+            "Recheck the window after download");
+        Check.True(launches == 0 && Directory.GetFileSystemEntries(root).Length == 0, "Failed guard cleans staging");
+        foreach (int code in new[] { 0, 3010, 1641, 1603, -1 })
+        {
+            exit = code;
+            var result = Apply();
+            Check.True(result.Success == (code is 0 or 3010) && result.Restart == (code is 3010 or 1641) &&
+                result.RequiredReview == !result.Success, "Installer outcome " + code + " " + result.Message);
+            Check.Equal(0, Directory.GetFileSystemEntries(root).Length, "Remove staged installer after execution");
+        }
+        Check.Equal(5, launches, "Exactly one execution per verified and admitted update");
+    }
+}

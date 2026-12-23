@@ -23,7 +23,7 @@ internal sealed class SchedulerTask
     internal static string NameFor(string id, string mode)
     {
         if (mode is not ("run" or "restart" or "boot" or "show"))
-            throw new ArgumentException("Unknown scheduled operation.");
+            throw new ArgumentException("Operazione pianificata sconosciuta.");
         return $"ServerPatch-{FileStore.JobKey(id)}-{mode}";
     }
 
@@ -31,7 +31,7 @@ internal sealed class SchedulerTask
     {
         var time = new DateTime(ticks, DateTimeKind.Utc);
         if (ticks % TimeSpan.TicksPerSecond != 0)
-            throw new ArgumentException("A trigger time must resolve to a whole second.");
+            throw new ArgumentException("L’orario di attivazione non può includere frazioni di secondo.");
         return time.ToString("yyyy-MM-dd'T'HH:mm:ss'+00:00'", CultureInfo.InvariantCulture);
     }
 
@@ -40,11 +40,11 @@ internal sealed class SchedulerTask
         Name = NameFor(job.Id, mode);
         var show = mode == "show";
         if (!job.Deferred || job.StartUtc <= 0 || job.EndUtc <= job.StartUtc || job.GraceMinutes is < 1 or > 15)
-            throw new InvalidOperationException("Invalid maintenance window.");
+            throw new InvalidOperationException("Finestra di manutenzione non valida.");
         if ((mode is "restart" or "boot") && (job.RestartUtc <= job.StartUtc || job.RestartUtc >= job.EndUtc))
-            throw new InvalidOperationException("No restart was approved within this maintenance window.");
+            throw new InvalidOperationException("Nessun riavvio approvato per questa finestra di manutenzione.");
         if (show && (string.IsNullOrEmpty(job.OperatorSid) || job.OperatorSid == SystemSid))
-            throw new InvalidOperationException("The report requires an interactive operator.");
+            throw new InvalidOperationException("La visualizzazione del rapporto richiede una sessione interattiva dell’operatore.");
 
         User = show ? job.OperatorSid : SystemSid;
         LogonType = show ? InteractiveToken : ServiceAccount;
@@ -56,12 +56,19 @@ internal sealed class SchedulerTask
             _ => checked(job.EndUtc + 7 * TimeSpan.TicksPerDay)
         };
         var trigger = mode switch { "show" => "LogonTrigger", "boot" => "BootTrigger", _ => "TimeTrigger" };
+        var description = mode switch
+        {
+            "show" => "Visualizzazione del riepilogo",
+            "boot" => "Verifica dopo il riavvio",
+            "restart" => "Riavvio",
+            _ => "Manutenzione"
+        };
 
         // MS-TSCH Appendix B, note 65. Server 2008 supports task schema 1.2.
         // All four operations use that same schema on newer Windows releases.
         Xml = new XElement(Ns + "Task", new XAttribute("version", "1.2"),
             new XElement(Ns + "RegistrationInfo",
-                new XElement(Ns + "Description", $"Server Patch Manager {mode} for {job.Id}")),
+                new XElement(Ns + "Description", $"Server Patch Manager · {description} · Intervento {job.Id}")),
             new XElement(Ns + "Triggers", new XElement(Ns + trigger,
                 new XElement(Ns + "StartBoundary", Boundary(start)),
                 new XElement(Ns + "EndBoundary", Boundary(end)),

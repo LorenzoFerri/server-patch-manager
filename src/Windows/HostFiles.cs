@@ -26,9 +26,9 @@ internal static class HostFiles
     internal static int CompleteCount(int status, IntPtr buffer, uint read, uint total)
     {
         // The total is only an estimate. Never authorize a restart from a partial response.
-        if (status != 0) throw new Win32Exception(status, "Cannot enumerate all open network files.");
+        if (status != 0) throw new Win32Exception(status, "Impossibile elencare tutti i file aperti in rete.");
         if ((read != 0 && buffer == IntPtr.Zero) || (read == 0 && total != 0))
-            throw new InvalidDataException("Windows returned inconsistent open-file data.");
+            throw new InvalidDataException("Windows ha restituito dati incoerenti sui file aperti.");
         return checked((int)read);
     }
 }

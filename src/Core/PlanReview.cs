@@ -28,7 +28,7 @@ internal sealed class PlanReview
     public Job Restore(Job preview, Settings settings)
     {
         Safety.Require(plan.SequenceEqual(Encode(preview)) && profile.SequenceEqual(Encode(settings)),
-            "The preview or settings changed. Review the plan again.");
+            "L’anteprima o le impostazioni sono cambiate. Verifica di nuovo il piano.");
         using var bytes = new MemoryStream(plan);
         return (Job)new DataContractSerializer(typeof(Job)).ReadObject(bytes);
     }

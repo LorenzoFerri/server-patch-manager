@@ -36,7 +36,7 @@ public sealed class ServerInspection
 
     public Task<BackupReport> CheckBackupAsync(BackupRequest request, CancellationToken token)
     {
-        BackupCheck = new BackupReport { Host = request.Host, Summary = "Backup check incomplete." };
+        BackupCheck = new BackupReport { Host = request.Host, Summary = "Verifica del backup incompleta." };
         return Task.Run(async () => BackupCheck = await backup.CheckAsync(request, token).ConfigureAwait(false), token);
     }
 
@@ -53,20 +53,20 @@ public sealed class ServerInspection
             foreach (var item in inventory.Read())
                 job.Log.Add($"{item.Name} · {item.Version} · {item.Architecture} · {item.Publisher} · {item.Note}");
         }
-        catch (Exception ex) { job.Warnings.Add("Application inventory unavailable. " + ex.Message); }
+        catch (Exception ex) { job.Warnings.Add("Inventario delle applicazioni non disponibile. " + ex.Message); }
         try { job.Updates = updates.Scan(); }
-        catch (Exception ex) { job.Warnings.Add("Windows scan unavailable. " + ex.Message); }
+        catch (Exception ex) { job.Warnings.Add("Ricerca degli aggiornamenti di Windows non disponibile. " + ex.Message); }
         try
         {
             job.Log.AddRange(updates.Diagnose());
             foreach (var item in updates.History().Where(e => !e.DefinitionUpdate).OrderByDescending(e => e.Utc).Take(20))
                 job.Log.Add(FormattableString.Invariant(
-                    $"{new DateTime(item.Utc, DateTimeKind.Utc):u} · {item.Operation} · {item.Result} · {item.Title} · {item.Code}"));
+                    $"{new DateTime(item.Utc, DateTimeKind.Utc):u} · {DisplayText.Operation(item.Operation)} · {DisplayText.Result(item.Result)} · {item.Title} · {item.Code}"));
         }
-        catch (Exception ex) { job.Warnings.Add("Windows diagnostics unavailable. " + ex.Message); }
+        catch (Exception ex) { job.Warnings.Add("Diagnostica di Windows non disponibile. " + ex.Message); }
         job.EndUtc = clock.UtcNow;
         job.Checked = !job.Warnings.Any();
-        journal.Finish(job, Phase.Completed, "Read-only audit. No changes requested.");
+        journal.Finish(job, Phase.Completed, "Verifica in sola lettura. Nessuna modifica richiesta.");
         return job;
     });
 }

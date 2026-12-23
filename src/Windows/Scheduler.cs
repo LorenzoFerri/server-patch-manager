@@ -21,10 +21,10 @@ public sealed class WindowsScheduler : IScheduler
     {
         using var current = WindowsIdentity.GetCurrent();
         if (!job.Deferred || !string.Equals(job.Host, Environment.MachineName, StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException("The job was not scheduled for this server.");
+            throw new InvalidOperationException("L’intervento è stato pianificato per un altro server.");
         if (interactive ? current.IsSystem || current.User.Value != job.OperatorSid || !Environment.UserInteractive
                         : !current.IsSystem)
-            throw new UnauthorizedAccessException("Unexpected task account.");
+            throw new UnauthorizedAccessException("L’account dell’attività non corrisponde a quello previsto.");
     }
 
     public void Register(Job job)
@@ -41,7 +41,7 @@ public sealed class WindowsScheduler : IScheduler
         var task = new SchedulerTask(job, "restart", SchedulerRuntime.Validate(root, job.EngineHash));
         var folder = SchedulerFolder.Open();
         if (!job.RestartNeeded || job.RestartUtc <= DateTime.UtcNow.Ticks)
-            throw new InvalidOperationException("No future restart is due.");
+            throw new InvalidOperationException("Non sono previsti altri riavvii.");
         folder.Create(task);
     }
 
@@ -58,7 +58,7 @@ public sealed class WindowsScheduler : IScheduler
         CheckIdentity(job, mode == "show");
         var expected = SchedulerRuntime.Validate(root, job.EngineHash);
         if (!string.Equals(Assembly.GetEntryAssembly().Location, expected, StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException("The task is running from an unexpected location.");
+            throw new InvalidOperationException("Il percorso di esecuzione dell’attività non corrisponde a quello previsto.");
 
         if (mode == "restart" && job.RestartNeeded && job.RestartUtc > job.StartUtc && job.RestartUtc < job.EndUtc)
             Interlocked.Exchange(ref authorizedRestart, job.RestartUtc);
@@ -75,11 +75,11 @@ public sealed class WindowsScheduler : IScheduler
         var start = Interlocked.Exchange(ref authorizedRestart, 0);
         var now = DateTime.UtcNow.Ticks;
         if (start == 0 || now < start || now - start >= TimeSpan.TicksPerMinute)
-            throw new InvalidOperationException("No validated restart is authorized at this time.");
+            throw new InvalidOperationException("Al momento non è autorizzato alcun riavvio convalidato.");
         using var process = Process.Start(command);
         process.WaitForExit();
         if (process.ExitCode != 0)
-            throw new InvalidOperationException($"Windows refused the restart (code {process.ExitCode}).");
+            throw new InvalidOperationException($"Windows ha rifiutato il riavvio (codice {process.ExitCode}).");
     }
 }
 
@@ -116,9 +116,9 @@ internal sealed class SchedulerFolder
         {
             try { folder.DeleteTask(name, 0); }
             catch (Exception ex) when (ex.HResult is FileNotFound or PathNotFound) { /* Expired or already removed. */ }
-            catch (Exception ex) { errors.Add(new InvalidOperationException("Cannot remove " + name, ex)); }
+            catch (Exception ex) { errors.Add(new InvalidOperationException("Impossibile rimuovere l’attività " + name, ex)); }
         }
-        if (errors.Count > 0) throw new AggregateException("Scheduled task cleanup incomplete.", errors);
+        if (errors.Count > 0) throw new AggregateException("Rimozione delle attività pianificate incompleta.", errors);
     }
 
     internal void Register(Job job, string executable)
@@ -133,7 +133,7 @@ internal sealed class SchedulerFolder
                 var task = new SchedulerTask(job, mode, executable);
                 var now = DateTime.UtcNow;
                 if (job.StartUtc <= now.Ticks || job.StartUtc > now.AddDays(14).Ticks)
-                    throw new InvalidOperationException("The scheduled start must be within the next 14 days.");
+                    throw new InvalidOperationException("L’avvio deve essere pianificato entro i prossimi 14 giorni.");
                 Create(task);
                 registered.Push(task.Name);
             }
@@ -161,7 +161,7 @@ internal sealed class SchedulerFolder
             {
                 int state = (int)folder.GetTask(name).State;
                 if (state is 2 or 4) return true; // Queued or running.
-                if (state is not (1 or 3)) throw new InvalidOperationException("Unknown task state for " + name);
+                if (state is not (1 or 3)) throw new InvalidOperationException("Stato sconosciuto per l’attività " + name);
             }
             catch (Exception ex) when (ex.HResult is FileNotFound or PathNotFound) { /* No registered worker. */ }
         }

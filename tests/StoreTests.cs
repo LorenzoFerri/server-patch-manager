@@ -143,6 +143,9 @@ internal static class StoreTests
         var reports = new Reports(store.Root);
         string html = reports.Write(job);
         string document = File.ReadAllText(html);
+        Check.True(document.Contains("lang=\"it\"") && document.Contains("Fixture / Completata")
+            && document.Contains("Riavvio necessario No") && document.Contains("Risultati"),
+            "Italian report labels independent of process culture");
         Check.True(document.Contains("&lt;script&gt;") && !document.Contains("<script>"), "Escape report fields");
         Check.True(File.ReadAllText(Path.ChangeExtension(html, ".txt")).Contains(job.Status),
             "Preserve literal text in plain report");
@@ -171,6 +174,8 @@ internal static class StoreTests
         using (var reader = new StreamReader(zip.Entries.Single().Open()))
         {
             string reduced = reader.ReadToEnd();
+            Check.True(reduced.Contains("Stato Completata") && reduced.Contains("Operazione riuscita No"),
+                "Italian diagnostic output uses readable phase and Boolean labels");
             Check.True(reduced.Contains("80240016") && !reduced.Contains(job.Host) &&
                 !reduced.Contains(job.Log[0]) && !reduced.Contains("Package"), "Reduced diagnostics omit identifying fields");
         }

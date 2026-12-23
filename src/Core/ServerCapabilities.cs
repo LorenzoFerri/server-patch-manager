@@ -5,7 +5,7 @@ namespace ServerPatch.Core;
 public static class ServerCapabilities
 {
     public const string FrameworkLimit =
-        "Application upgrades need .NET Framework 4.8. Server 2008 SP2 supports 4.6.2. Windows updates are separate.";
+        "Gli archivi Chocolatey richiedono .NET Framework 4.8. Gli aggiornamenti online usano direttamente il programma di installazione del produttore.";
 
     public static bool MaintenanceBuild(int build) =>
         build is 6002 or 6003 or 7601 or 9200 or 9600 or 14393 or 17763 or 20348 or 26100;
@@ -16,9 +16,9 @@ public static class ServerCapabilities
     public static string PackageIssue(int build, int frameworkRelease, int powerShellMajor, bool registered)
     {
         if (!CanRunChocolatey(build)) return FrameworkLimit;
-        if (frameworkRelease < 528040) return "Chocolatey CLI 2.x requires .NET Framework 4.8 or later.";
-        if (powerShellMajor < 2) return "Windows PowerShell 2.0 or later is required for Chocolatey packages.";
-        if (!registered) return "Machine-wide Chocolatey CLI not detected. Check setup and ChocolateyInstall.";
+        if (frameworkRelease < 528040) return "Chocolatey CLI 2.x richiede .NET Framework 4.8 o successivo.";
+        if (powerShellMajor < 2) return "I pacchetti Chocolatey richiedono Windows PowerShell 2.0 o successivo.";
+        if (!registered) return "Chocolatey CLI non risulta installato per tutti gli utenti. Controlla l’installazione e la variabile ChocolateyInstall.";
         return "";
     }
 }

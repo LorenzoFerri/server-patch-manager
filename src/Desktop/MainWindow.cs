@@ -15,6 +15,10 @@ public sealed class MainWindow : Form
     private readonly Dictionary<Page, Control> pages = new();
     private readonly Dictionary<Page, Button> links = new();
     private readonly Dictionary<Page, string> hints = new();
+    private readonly Dictionary<Page, ActionGuide> guides = new();
+    private readonly ToolTip tips = new() { ShowAlways = true, AutoPopDelay = 15000 };
+    private readonly Button toggleGuide;
+    private bool guideOpen = true;
     private readonly Panel body = new() { Dock = DockStyle.Fill };
     private readonly Label title = Ui.Heading("", 16);
     private readonly Label hint = Ui.Caption("");
@@ -60,15 +64,15 @@ public sealed class MainWindow : Form
         plan = new MaintenancePlan(this);
         library = new PackageLibrary(this);
         overview = new Overview(this);
-        Add(Page.Server, "Server", "Inspect the local machine before choosing updates. Refresh clears selected updates.", overview.Content);
-        Add(Page.Windows, "Windows Update", "Choose approved updates from the configured Windows source.", Selection.Windows);
-        Add(Page.Applications, "Applications", "Online results are informational. Map package IDs in Catalog and import self-contained packages before installing.", Selection.Applications);
-        Add(Page.Plan, "Maintenance plan", "All selected items are included, even when hidden by a filter.", plan.Content);
-        Add(Page.Archive, "Package archive", "Verify and transfer self-contained Chocolatey packages.", library.Archive);
-        Add(Page.History, "Sessions", "Select a session to monitor progress, export reports or review an interruption.", Sessions.History);
-        Add(Page.Logs, "Logs", "Review a session or inspect the system component servicing log.", Sessions.Logs);
-        Add(Page.Diagnostics, "Update history", "Inspect Windows Update events and pending restart signals.", Selection.Diagnostics);
-        Add(Page.Catalog, "Catalog", "Map online IDs to a product variant and internalize the packages before deployment. Set the HTTPS source in Server settings.", library.Catalog);
+        Add(Page.Server, "Server", "Cerca gli aggiornamenti di Windows e delle applicazioni, poi verifica la selezione.", overview.Content);
+        Add(Page.Windows, "Windows Update", "Scegli le patch disponibili dalla sorgente configurata sul server.", Selection.Windows);
+        Add(Page.Applications, "Applicazioni", "Cerca gli aggiornamenti online. In Dettagli trovi l’origine dei file e le impronte SHA-256.", Selection.Applications);
+        Add(Page.Plan, "Piano di intervento", "Per modificare la selezione torna a Windows Update o Applicazioni. I filtri conservano le spunte.", plan.Content);
+        Add(Page.Archive, "Archivio pacchetti", "Qui puoi gestire i pacchetti locali di Chocolatey, se li utilizzi.", library.Archive);
+        Add(Page.History, "Sessioni", "Seleziona un intervento per controllarne l’avanzamento, l’esito e i rapporti.", Sessions.History);
+        Add(Page.Logs, "Registri", "Consulta il registro della sessione o le operazioni di manutenzione di Windows.", Sessions.Logs);
+        Add(Page.Diagnostics, "Cronologia", "Consulta gli eventi di Windows Update e verifica se serve un riavvio.", Selection.Diagnostics);
+        Add(Page.Catalog, "Catalogo", "Per cercare pacchetti Chocolatey indica la sorgente HTTPS nelle impostazioni del server.", library.Catalog);
 
         foreach (Page page in Enum.GetValues(typeof(Page)))
         {
@@ -79,14 +83,23 @@ public sealed class MainWindow : Form
         navigation.Controls.Add(brand);
         brand.Dock = DockStyle.Top;
         navigation.Controls.SetChildIndex(brand, navigation.Controls.Count - 1);
-        var banner = Ui.Row(title, hint);
-        banner.SetFlowBreak(title, true);
+        toggleGuide = Ui.Button("Nascondi guida", () =>
+        {
+            guideOpen = !guideOpen;
+            toggleGuide.Text = toggleGuide.AccessibleName = guideOpen ? "Nascondi guida" : "Mostra guida";
+            ShowGuide();
+        });
+        Describe(toggleGuide, "Mostra o nasconde le spiegazioni dei pulsanti in tutte le schede.");
+        toggleGuide.Margin = new Padding(14, 5, 0, 5);
+        var banner = Ui.Row(title, toggleGuide, hint);
+        banner.SetFlowBreak(toggleGuide, true);
         hint.Margin = new Padding(0, 0, 0, 12);
         var work = Ui.Layout(body, banner);
         work.Padding = new Padding(18, 8, 18, 12);
         work.Resize += (_, _) => hint.MaximumSize = new Size(Math.Max(300, work.ClientSize.Width - 40), 0);
 
-        stop = Ui.Button("Stop request", () => operation?.Cancel());
+        stop = Ui.Button("Interrompi", () => operation?.Cancel());
+        Describe(stop, "Chiede di interrompere la ricerca o il trasferimento in corso.");
         stop.Dock = DockStyle.Right;
         stop.Visible = false;
         var strip = new Panel { Dock = DockStyle.Bottom, Height = 38, BackColor = Color.White, Padding = new Padding(0, 4, 8, 4) };
@@ -97,7 +110,7 @@ public sealed class MainWindow : Form
 
         Shown += async (_, _) =>
         {
-            await Run("Loading server information", async () =>
+            await Run("Lettura dei dati del server", async () =>
             {
                 watcher = Service.Watch(OnJobChanged);
                 if (string.IsNullOrEmpty(jobId)) await overview.Refresh();
@@ -112,13 +125,17 @@ public sealed class MainWindow : Form
         {
             if (operation == null) return;
             e.Cancel = true;
-            SetStatus("Wait for the active operation to finish before closing.");
+            SetStatus("Attendi la fine dell’operazione prima di chiudere.");
         };
     }
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing) watcher?.Dispose();
+        if (disposing)
+        {
+            watcher?.Dispose();
+            tips.Dispose();
+        }
         base.Dispose(disposing);
     }
 
@@ -127,6 +144,19 @@ public sealed class MainWindow : Form
         if (IsDisposed || Disposing || !IsHandleCreated) return;
         try { BeginInvoke(new Action(Sessions.Notify)); }
         catch (InvalidOperationException) when (IsDisposed || Disposing || !IsHandleCreated) { }
+    }
+
+    private void Describe(Button button, string description)
+    {
+        button.AccessibleDescription = description;
+        tips.SetToolTip(button, description);
+    }
+
+    private void ShowGuide()
+    {
+        var guide = guides[CurrentPage];
+        guide.Visible = guideOpen;
+        if (guideOpen) guide.Fit(body.ClientSize);
     }
 
     private void Add(Page page, string label, string description, Control content)
@@ -142,10 +172,15 @@ public sealed class MainWindow : Form
         b.FlatAppearance.MouseOverBackColor = Color.FromArgb(41, 78, 90);
         links.Add(page, b);
         hints.Add(page, description);
-        pages.Add(page, content);
-        content.Visible = false;
-        content.Dock = DockStyle.Fill;
-        body.Controls.Add(content);
+        Describe(b, description);
+        var guide = new ActionGuide(page, content, tips);
+        guides.Add(page, guide);
+        var view = Ui.Layout(content, guide);
+        view.Visible = false;
+        view.SizeChanged += (_, _) => guide.Fit(view.ClientSize);
+        view.VisibleChanged += (_, _) => guide.Fit(view.ClientSize);
+        pages.Add(page, view);
+        body.Controls.Add(view);
     }
 
     private async void Navigate(Page page)
@@ -153,16 +188,17 @@ public sealed class MainWindow : Form
         if (operation != null) return;
         ShowPage(page);
         if (page == Page.Server)
-            await Run("Loading server information", overview.Loaded ? overview.LoadNotice : overview.Refresh);
-        if (page == Page.History || page == Page.Logs) await Run("Loading sessions", Sessions.Refresh);
-        if (page == Page.Archive) await Run("Checking package archive", library.Verify);
-        if (page == Page.Catalog) await Run("Loading catalog", library.RefreshCatalog);
+            await Run("Lettura dei dati del server", overview.Loaded ? overview.LoadNotice : overview.Refresh);
+        if (page == Page.History || page == Page.Logs) await Run("Caricamento delle sessioni", Sessions.Refresh);
+        if (page == Page.Archive) await Run("Verifica dell’archivio pacchetti", library.Verify);
+        if (page == Page.Catalog) await Run("Caricamento del catalogo", library.RefreshCatalog);
     }
 
     internal Task UpdateNotice() => overview.LoadNotice();
 
     internal void ShowPage(Page page)
     {
+        if (page == Page.Plan) plan.ShowScanSummary();
         pages[CurrentPage].Visible = false;
         CurrentPage = page;
         foreach (var pair in links) pair.Value.BackColor = pair.Key == page ? Ui.Accent : Ui.Ink;
@@ -170,6 +206,7 @@ public sealed class MainWindow : Form
         hint.Text = hints[page];
         pages[page].Visible = true;
         pages[page].BringToFront();
+        ShowGuide();
     }
 
     internal void Configure(Settings profile)
@@ -207,9 +244,9 @@ public sealed class MainWindow : Form
         try
         {
             await action();
-            SetStatus("Ready");
+            SetStatus("Pronto");
         }
-        catch (OperationCanceledException) { SetStatus("Request cancelled."); }
+        catch (OperationCanceledException) { SetStatus("Richiesta annullata."); }
         catch (Exception ex)
         {
             SetStatus(ex.Message, true);

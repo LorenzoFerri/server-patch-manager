@@ -15,7 +15,7 @@ internal sealed class Overview
     private readonly Label alerts = Ui.Caption("");
     private readonly Button pending;
     private string pendingId;
-    private readonly ItemTable<Fact> facts = new("Machine inventory");
+    private readonly ItemTable<Fact> facts = new("Inventario del server");
     private HostSnapshot host;
     private sealed class Fact
     {
@@ -26,9 +26,8 @@ internal sealed class Overview
             Name = name;
             Value = value switch
             {
-                true => "Yes",
-                false => "No",
-                -1 => "Unknown",
+                bool flag => DisplayText.YesNo(flag),
+                -1 or "unknown" => "Dato non disponibile",
                 _ => Convert.ToString(value)
             };
         }
@@ -41,17 +40,18 @@ internal sealed class Overview
     {
         this.window = window;
         var commands = Ui.Row(
-            window.Command("Refresh server", Refresh, true),
-            window.Command("Check Acronis", Backup, cancellable: true),
-            window.Command("Generate audit", async () => await window.Sessions.Open((await window.Service.AuditAsync()).Id)),
-            window.Command("Settings", Edit),
-            window.Command("Import profile", Import),
-            window.Command("Export profile", Export));
-        facts.Column("Property", 180, f => f.Name).Column("Value", 520, f => f.Value);
+            window.Command("Cerca aggiornamenti", window.Selection.CheckAll, true),
+            window.Command("Aggiorna dati", Refresh),
+            window.Command("Verifica Acronis", Backup, cancellable: true),
+            window.Command("Genera rapporto", async () => await window.Sessions.Open((await window.Service.AuditAsync()).Id)),
+            window.Command("Impostazioni", Edit),
+            window.Command("Importa profilo", Import),
+            window.Command("Esporta profilo", Export));
+        facts.Column("Proprietà", 200, f => f.Name).Column("Valore", 520, f => f.Value);
         facts.Activated += () => Dialogs.Review(window, facts.Current.Name, facts.Current.Value);
         alerts.MaximumSize = new System.Drawing.Size(570, 0);
         hostName.Margin = new Padding(0, 5, 14, 8);
-        pending = window.Command("View unfinished maintenance", () => window.Sessions.Open(pendingId));
+        pending = window.Command("Interventi in sospeso", () => window.Sessions.Open(pendingId));
         pending.Visible = false;
         pending.ForeColor = Ui.Warning;
         var hostBar = Ui.Row(hostName, alerts, pending);
@@ -65,39 +65,40 @@ internal sealed class Overview
         window.Text = $"{host.Host}  |  Server Patch Manager";
         hostName.Text = host.Host;
         alerts.ForeColor = host.Issues.Count == 0 ? Ui.Muted : Ui.Warning;
-        alerts.Text = host.Issues.Count == 0 ? "Inventory loaded. Double-click any row for details."
-            : $"Checks needing attention    {host.Issues.Count}";
+        alerts.Text = host.Issues.Count == 0 ? "Doppio clic su una riga per vedere i dettagli."
+            : $"Verifiche da completare    {host.Issues.Count}";
         var rows = new List<Fact>();
-        rows.AddRange(host.Issues.Select(s => new Fact("Attention", s)));
-        rows.AddRange(host.Notes.Select(s => new Fact("Note", s)));
+        rows.AddRange(host.Issues.Select(s => new Fact("Attenzione", s)));
+        rows.AddRange(host.Notes.Select(s => new Fact("Nota", s)));
         rows.AddRange(new Fact[]
         {
-            new("Operating system", $"{host.OS}  /  build {host.Build}"),
-            new("Machine role", host.Role switch
+            new("Sistema operativo", $"{host.OS}  /  build {host.Build}"),
+            new("Ruolo", host.Role switch
             {
-                0 or 1 => "Workstation",
-                2 => "Standalone server",
-                3 => "Member server",
-                4 or 5 => "Domain controller",
-                _ => $"Unknown ({host.Role})"
+                0 or 1 => "Postazione di lavoro",
+                2 => "Server autonomo",
+                3 => "Server membro del dominio",
+                4 or 5 => "Controller di dominio",
+                _ => $"Sconosciuto ({host.Role})"
             }),
             new("Cluster", host.Cluster), new("Hyper-V", host.HyperV),
-            new("System volume", $"{host.FreeBytes / 1073741824d:N1} GiB free   /   {settings.ReserveGb} GiB requested reserve"),
-            new("Boot identity", host.BootId), new("Time zone", host.Zone), new("Update source", host.Source),
-            new("Application upgrades", string.IsNullOrEmpty(host.ApplicationIssue)
-                ? "Check archive to verify Chocolatey and installed versions." : host.ApplicationIssue),
-            new("Restart pending", host.PendingRestart), new("Forced restart policy", host.ForcedRestart),
-            new("Installer busy", host.Busy), new("Active sessions", host.ActiveSessions),
-            new("Disconnected RDP", host.DisconnectedRdp), new("Open SMB files", host.OpenFiles),
-            new("Running services", string.Join(", ", host.RunningServices)), new("Shares", string.Join(", ", host.Shares)),
-            new("Package archive", settings.CachePath.Length == 0 ? "Default machine storage" : settings.CachePath),
-            new("Online source", settings.OnlineSource.Length == 0 ? "Disabled" : settings.OnlineSource),
-            new("Profile exclusions", string.Join(", ", settings.Exclusions))
+            new("Disco di sistema", $"{host.FreeBytes / 1073741824d:N1} GiB liberi   /   riserva minima di {settings.ReserveGb} GiB"),
+            new("Identificativo di avvio", host.BootId), new("Fuso orario", host.Zone), new("Origine Windows Update", host.Source),
+            new("Aggiornamenti app", "Catalogo WinGet e download diretto dai produttori"),
+            new("Riavvio in sospeso", host.PendingRestart), new("Riavvio forzato da criterio", host.ForcedRestart),
+            new("Installazione in corso", host.Busy), new("Sessioni attive", host.ActiveSessions),
+            new("Sessioni RDP disconnesse", host.DisconnectedRdp), new("File SMB aperti", host.OpenFiles),
+            new("Servizi in esecuzione", string.Join(", ", host.RunningServices)), new("Condivisioni", string.Join(", ", host.Shares)),
+            new("Chocolatey (facoltativo)", string.IsNullOrEmpty(host.ApplicationIssue)
+                ? "Per verificare Chocolatey, scegli «Cerca nell’archivio» in Applicazioni." : host.ApplicationIssue),
+            new("Archivio pacchetti", settings.CachePath.Length == 0 ? "Percorso predefinito del server" : settings.CachePath),
+            new("Origine Chocolatey", settings.OnlineSource.Length == 0 ? "Non configurata" : settings.OnlineSource),
+            new("Esclusioni del profilo", string.Join(", ", settings.Exclusions))
         });
         if (host.Role is 4 or 5) rows.AddRange(new Fact[]
         {
-            new("Domain", host.Domain), new("Domain healthy", host.DomainHealthy),
-            new("Controllers", host.DomainControllers), new("PDC", host.Pdc), new("Partner", host.Partner)
+            new("Dominio", host.Domain), new("Dominio integro", host.DomainHealthy),
+            new("Controller di dominio", host.DomainControllers), new("PDC", host.Pdc), new("Controller partner", host.Partner)
         });
         rows.AddRange(host.Guests.Select(g => new Fact(g.Name, Summary.Guest(g))));
         facts.LoadRows(rows);
@@ -111,7 +112,7 @@ internal sealed class Overview
         if (window.IsDisposed) return;
         pendingId = unfinished.FirstOrDefault()?.Id;
         pending.Visible = pendingId != null;
-        pending.Text = $"View unfinished maintenance ({unfinished.Count})";
+        pending.Text = $"Interventi in sospeso ({unfinished.Count})";
     }
 
     private async Task Backup()
@@ -121,25 +122,25 @@ internal sealed class Overview
         try
         {
             var report = await window.Service.CheckBackupAsync(request, window.Token);
-            Dialogs.Review(window, report.Healthy ? "Recent backup reported" : "Backup needs attention", report.Summary);
+            Dialogs.Review(window, report.Healthy ? "Backup recente rilevato" : "Backup da verificare", report.Summary);
         }
         finally { request.Token = ""; }
     }
 
     private async Task Import()
     {
-        string file = Dialogs.JsonFile(window, "Import settings");
-        if (file == null || !Dialogs.Review(window, "Replace the current profile?",
-            $"Review the maintenance defaults, package mappings, tracking IDs and exclusions in {Path.GetFileName(file)}. " +
-            "This server keeps its current archive, online source and version policies.",
-            "Import profile")) return;
+        string file = Dialogs.JsonFile(window, "Importa profilo");
+        if (file == null || !Dialogs.Review(window, "Sostituire il profilo attuale?",
+            $"Controlla i parametri di manutenzione, le associazioni dei pacchetti, gli ID monitorati e le esclusioni in {Path.GetFileName(file)}. " +
+            "Il server conserva l’archivio, l’origine Chocolatey e le regole sulle versioni.",
+            "Importa profilo")) return;
         await window.Service.ImportSettingsAsync(file);
         await Refresh();
     }
 
     private async Task Export()
     {
-        string file = Dialogs.JsonFile(window, "Export settings", true);
+        string file = Dialogs.JsonFile(window, "Esporta profilo", true);
         if (file != null) await window.Service.ExportSettingsAsync(file);
     }
 

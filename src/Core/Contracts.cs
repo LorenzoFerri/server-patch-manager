@@ -8,7 +8,7 @@ namespace ServerPatch.Core;
 public enum Phase { Draft, Scheduled, Running, WaitingRestart, RestartRequested, Verifying, ReviewRequired, Cancelled, Completed, Warnings, Failed }
 public enum RuleAction { Confirm, Suspend, Resume }
 public enum FeedAction { Verify, Import, Export, Collect, Prune, InspectFolder, ChangeVolume }
-public enum PackageAction { Update, Adopt }
+public enum PackageAction { Update, Adopt, Online }
 public interface IReadiness { void WaitForServices(Job job); }
 public interface ISessionLogs { string Read(Job job, bool cbs, bool errorsOnly); }
 public interface IEventDetails { string Explain(UpdateEvent item); }
@@ -60,6 +60,12 @@ public interface IUpdates
     void Validate(List<Patch> patches);
     Task InstallAsync(List<Patch> patches, Action<ProgressEvent> progress, Action<ItemResult> result, Action beforeInstall);
     List<ItemResult> Verify(List<Patch> patches);
+}
+public interface IOnlineUpdates
+{
+    Task<PackageInfo> FindAsync(AppInfo app, CancellationToken token);
+    Task ValidateAsync(AppChange change, CancellationToken token);
+    Task<ItemResult> ApplyAsync(AppChange change, Action<ProgressEvent> progress, Action beforeInstall);
 }
 public interface IPackages
 {
@@ -146,6 +152,7 @@ public sealed class AppChange
 
 public sealed class PackageInfo
 {
+    public string CatalogVersion { get; set; } = "";
     public string Id { get; set; } = "";
     public string Version { get; set; } = "";
     public string Hash { get; set; } = "";

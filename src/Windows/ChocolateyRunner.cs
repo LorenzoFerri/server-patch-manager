@@ -33,11 +33,9 @@ public sealed class ChocolateyRunner : IChocolateyRunner
     internal static string Quote(string arg)
     {
         if (arg.Any(char.IsControl) || arg.Contains("\""))
-            throw new ArgumentException("Invalid Chocolatey argument.");
+            throw new ArgumentException("Parametro di Chocolatey non valido.");
         return "\"" + arg + new string('\\', arg.Length - arg.TrimEnd('\\').Length) + "\"";
     }
-
-    internal void VerifyInstallation() => _ = installRoot.Value;
 
     public CliResult Run(params string[] args) => Execute(installRoot.Value, args);
 
@@ -50,14 +48,14 @@ public sealed class ChocolateyRunner : IChocolateyRunner
         // In CLI 1.x, 'list' can search a remote feed. Reject it before querying inventory.
         var result = Execute(root, "--version");
         if (result.ExitCode != 0 || !Version.TryParse(result.Output.Trim(), out var version) || version.Major != 2)
-            throw new InvalidOperationException("Chocolatey CLI 2.x is required for application management.");
+            throw new InvalidOperationException("Per aggiornare le applicazioni dall’archivio serve Chocolatey CLI 2.x.");
         return root;
     }
 
     private static CliResult Execute(string root, params string[] args)
     {
         var binary = Path.Combine(root, "bin", "choco.exe");
-        if (!File.Exists(binary)) throw new FileNotFoundException("Chocolatey CLI was not found.", binary);
+        if (!File.Exists(binary)) throw new FileNotFoundException("Chocolatey CLI non trovato.", binary);
         var start = new ProcessStartInfo
         {
             FileName = binary,

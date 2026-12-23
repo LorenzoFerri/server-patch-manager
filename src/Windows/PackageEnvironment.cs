@@ -13,11 +13,8 @@ internal static class PackageEnvironment
     internal static string InstallRoot =>
         Environment.GetEnvironmentVariable("ChocolateyInstall", EnvironmentVariableTarget.Machine);
 
-    internal static string Inspect(int build) => Inspect(build, out _);
-
-    internal static string Inspect(int build, out bool canInstall)
+    internal static string Inspect(int build)
     {
-        canInstall = false;
         if (!ServerCapabilities.CanRunChocolatey(build)) return ServerCapabilities.FrameworkLimit;
         try
         {
@@ -27,19 +24,12 @@ internal static class PackageEnvironment
             bool registered = !string.IsNullOrWhiteSpace(root) && root.Length >= 3 &&
                 root[1] == ':' && root[2] == '\\' && Path.GetPathRoot(root)?.Length == 3 &&
                 File.Exists(Path.Combine(root, "bin", "choco.exe"));
-            int powerShell = PowerShellMajor();
-            if (string.IsNullOrEmpty(root) && ServerCapabilities.PackageIssue(build, release, powerShell, true) == "")
-            {
-                // A missing registration is not permission to overwrite an orphaned installation.
-                var parent = new DirectoryInfo(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData));
-                canInstall = parent.GetFileSystemInfos("chocolatey").Length == 0;
-            }
-            return ServerCapabilities.PackageIssue(build, release, powerShell, registered);
+            return ServerCapabilities.PackageIssue(build, release, PowerShellMajor(), registered);
         }
         catch (Exception ex) when (ex is SecurityException or UnauthorizedAccessException or IOException
             or ArgumentException or NotSupportedException)
         {
-            return $"Cannot confirm application prerequisites (0x{ex.HResult:X8}).";
+            return $"Impossibile verificare i prerequisiti di Chocolatey (0x{ex.HResult:X8}).";
         }
     }
 

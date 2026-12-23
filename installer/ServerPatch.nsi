@@ -1,41 +1,99 @@
-Unicode true
+﻿Unicode true
 ManifestSupportedOS all
 RequestExecutionLevel admin
 !include x64.nsh
+!include FileFunc.nsh
 !include "Prerequisites.nsh"
 
 !define Product "Server Patch Manager"
 !define App "..\src\App\bin\Release\net462"
-!define Inputs "..\artifacts\prerequisites"
-; Keep a single Programs and Features entry when upgrading the original preview.
-!define UninstallKey "Software\Microsoft\Windows\CurrentVersion\Uninstall\{03608928-9C40-4208-A021-B53A1E526546}_is1"
-
 Name "${Product}"
-OutFile "..\artifacts\ServerPatchManager-Setup.exe"
+Caption "${Product}"
+OutFile "..\artifacts\ServerPatchManager.exe"
+LoadLanguageFile "${NSISDIR}\Contrib\Language files\Italian.nlf"
+VIProductVersion "${FileVersion}"
+VIAddVersionKey /LANG=${LANG_ITALIAN} "ProductName" "${Product}"
+VIAddVersionKey /LANG=${LANG_ITALIAN} "FileDescription" "${Product} portabile"
+VIAddVersionKey /LANG=${LANG_ITALIAN} "FileVersion" "${FileVersion}"
+VIAddVersionKey /LANG=${LANG_ITALIAN} "ProductVersion" "${ProductVersion}"
+VIAddVersionKey /LANG=${LANG_ITALIAN} "LegalCopyright" "Server Patch Manager contributors"
 CRCCheck force
-AutoCloseWindow true
-Page instfiles
-UninstPage uninstConfirm
-UninstPage instfiles
+SilentInstall silent
 
+Var Arguments
+Var Workspace
 Var Code
-Var Status
 
-!macro MachinePaths
-  SetShellVarContext all
-  ${If} ${RunningX64}
-    SetRegView 64
-    StrCpy $INSTDIR "$PROGRAMFILES64\${Product}"
-  ${Else}
-    StrCpy $INSTDIR "$PROGRAMFILES\${Product}"
+Function Cleanup
+  ${If} $Workspace != ""
+    SetOutPath "$WINDIR"
+    Delete "$Workspace\framework.exe"
+    Delete "$Workspace\ServerPatch.exe"
+    Delete "$Workspace\ServerPatch.exe.config"
+    Delete "$Workspace\ServerPatch.Core.dll"
+    Delete "$Workspace\ServerPatch.Windows.dll"
+    Delete "$Workspace\ServerPatch.Desktop.dll"
+    ClearErrors
+    RMDir "$Workspace"
+    ${If} ${Errors}
+    ${AndIf} $Code == 0
+      ${If} $Arguments == ""
+        MessageBox MB_OK|MB_ICONEXCLAMATION "Impossibile eliminare la cartella temporanea $Workspace."
+      ${EndIf}
+      StrCpy $Code 1603
+    ${EndIf}
+    StrCpy $Workspace ""
   ${EndIf}
-!macroend
+FunctionEnd
 
-!macro StopSetup ExitCode Reason
-  MessageBox MB_OK|MB_ICONSTOP "${Reason}" /SD IDOK
-  SetErrorLevel ${ExitCode}
+!macro Stop CodeValue Reason
+  ${If} $Arguments == ""
+    MessageBox MB_OK|MB_ICONSTOP "${Reason}"
+  ${EndIf}
+  StrCpy $Code ${CodeValue}
+  Call Cleanup
+  SetErrorLevel $Code
   Quit
 !macroend
+
+Function .onInstFailed
+  StrCpy $Code 1603
+  Call Cleanup
+  SetErrorLevel $Code
+FunctionEnd
+
+; Never run an elevated child from a pre-existing or user-selected directory.
+; CreateDirectoryW atomically applies the protected SYSTEM and Administrators ACL.
+Function CreateWorkspace
+  System::Call 'ole32::CoCreateGuid(g .r0) i.r1'
+  ${If} $1 != 0
+  ${OrIf} $0 == ""
+  ${OrIf} $PROGRAMFILES == ""
+    !insertmacro Stop 1603 "Impossibile individuare un percorso protetto per i file temporanei."
+  ${EndIf}
+  StrCpy $0 "$PROGRAMFILES\ServerPatchManager-$0"
+  System::Call 'advapi32::ConvertStringSecurityDescriptorToSecurityDescriptorW(w "O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)", i 1, *p .r1, p 0) i.r2'
+  ${If} $2 != 1
+    !insertmacro Stop 1603 "Impossibile proteggere la cartella temporanea."
+  ${EndIf}
+  ; SECURITY_ATTRIBUTES in the x86 launcher on both x86 and x64 Windows.
+  System::Call '*(i 12, p r1, i 0) p.r3'
+  ${If} $3 == 0
+    System::Call 'kernel32::LocalFree(p r1)'
+    !insertmacro Stop 1603 "Memoria insufficiente per impostare le autorizzazioni della cartella temporanea."
+  ${EndIf}
+  System::Call 'kernel32::CreateDirectoryW(w r0, p r3) i.r2'
+  System::Free $3
+  System::Call 'kernel32::LocalFree(p r1)'
+  ${If} $2 != 1
+    !insertmacro Stop 1603 "Impossibile creare la cartella temporanea."
+  ${EndIf}
+  StrCpy $Workspace $0
+  SetOutPath "$Workspace"
+  ${If} ${Errors}
+    !insertmacro Stop 1603 "Impossibile aprire la cartella temporanea."
+  ${EndIf}
+FunctionEnd
 
 Function ReadFramework
   ReadRegDWORD $FrameworkRelease HKLM "SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full" "Release"
@@ -45,152 +103,85 @@ Function ReadFramework
   Call SelectPrerequisites
 FunctionEnd
 
-Function CheckRestart
+; The standalone Microsoft redistributable is already compressed and signed.
+SetCompress off
+Function InstallFramework
+  ClearErrors
+  File /oname=framework.exe "..\artifacts\prerequisites\ndp462.exe"
+  ${If} ${Errors}
+    !insertmacro Stop 1603 "Impossibile estrarre il programma di installazione di Microsoft .NET Framework."
+  ${EndIf}
+  ExecWait '"$Workspace\framework.exe" /passive /norestart /ChainingPackage ServerPatchManager' $Code
+  ${If} ${Errors}
+    !insertmacro Stop 1603 "Windows non è riuscito ad avviare il programma di installazione di .NET Framework."
+  ${EndIf}
   ${If} $Code == 3010
   ${OrIf} $Code == 1641
-    !insertmacro StopSetup 3010 "Windows requires a restart. Restart when safe and open this setup again."
+    !insertmacro Stop 3010 "Windows richiede un riavvio. Riavvia il server quando è sicuro farlo, quindi riapri Server Patch Manager."
   ${EndIf}
-FunctionEnd
-
-; The offline redistributables are already compressed and signed.
-SetCompress off
-Function PrepareFramework
-  ReadRegStr $BuildNumber HKLM "SOFTWARE\Microsoft\Windows NT\CurrentVersion" "CurrentBuildNumber"
-  Call ReadFramework
-  ${If} $Runtime == -1
-    !insertmacro StopSetup 1633 "This setup requires Windows Server 2008 SP2, 2008 R2 SP1 or a newer system."
-  ${EndIf}
-  ${If} $Runtime == 0
-    Return
-  ${EndIf}
-  SetOutPath "$PLUGINSDIR"
-  ${If} $Runtime == 462
-    File /oname=framework.exe "${Inputs}\ndp462.exe"
-  ${Else}
-    File /oname=framework.exe "${Inputs}\ndp48.exe"
-  ${EndIf}
-  DetailPrint "Installing Microsoft .NET Framework"
-  ClearErrors
-  ExecWait '"$PLUGINSDIR\framework.exe" /q /norestart /ChainingPackage ServerPatchManager' $Code
-  ${If} ${Errors}
-    !insertmacro StopSetup 1603 "Windows could not start the .NET Framework installer."
-  ${EndIf}
-  Call CheckRestart
   Call ReadFramework
   ${If} $Runtime != 0
   ${OrIf} $Code != 0
-    !insertmacro StopSetup 1603 "Could not install .NET Framework (exit $Code). Check servicing prerequisites and the Microsoft setup log."
-  ${EndIf}
-FunctionEnd
-
-Function CheckPackages
-  ClearErrors
-  ExecWait '"$INSTDIR\ServerPatch.exe" setup-check' $Code
-  ${If} ${Errors}
-    !insertmacro StopSetup 1603 "Windows could not launch Server Patch Manager."
-  ${EndIf}
-FunctionEnd
-
-Function PreparePackages
-  ${If} $Packages == 0
-    Return
-  ${EndIf}
-  Call CheckPackages
-  ${If} $Code == 10
-    SetOutPath "$PLUGINSDIR"
-    File /oname=chocolatey.msi "${Inputs}\chocolatey-2.8.0.0.msi"
-    DetailPrint "Installing Chocolatey CLI 2.8.0"
-    ClearErrors
-    ExecWait '"$SYSDIR\msiexec.exe" /i "$PLUGINSDIR\chocolatey.msi" /qn /norestart REBOOT=ReallySuppress' $Code
-    ${If} ${Errors}
-      StrCpy $Code 1603
-    ${EndIf}
-    Call CheckRestart
-    ${If} $Code == 0
-      Call CheckPackages
-    ${EndIf}
-  ${EndIf}
-  ${If} $Code != 0
-    StrCpy $Status 11
-    MessageBox MB_OK|MB_ICONEXCLAMATION "Windows maintenance is installed. Application upgrades are unavailable (code $Code). Check Windows PowerShell and the machine-wide Chocolatey installation." /SD IDOK
+    !insertmacro Stop 1603 "Installazione di .NET Framework 4.6.2 non riuscita (codice $Code). Verifica i prerequisiti di Windows e consulta il registro di installazione di Microsoft."
   ${EndIf}
 FunctionEnd
 
 SetCompress auto
 Section
-  !insertmacro MachinePaths
-  StrCpy $Status 0
-  InitPluginsDir
-  Call PrepareFramework
+  ; Read the original invocation, including switches NSIS normally consumes.
+  ; No user-controlled arguments or paths are passed to either child process.
+  System::Call 'kernel32::GetCommandLineW() w.s'
+  Pop $CMDLINE
+  ${GetParameters} $Arguments
+  ${If} $Arguments != ""
+  ${AndIf} $Arguments S!= "/S"
+    SetErrorLevel 87
+    Quit
+  ${EndIf}
+
+  ${If} ${RunningX64}
+    SetRegView 64
+  ${EndIf}
+  ReadRegStr $BuildNumber HKLM "SOFTWARE\Microsoft\Windows NT\CurrentVersion" "CurrentBuildNumber"
+  Call ReadFramework
+  ${If} $Runtime == -1
+    !insertmacro Stop 1633 "È necessario Windows Server 2008 SP2, Windows Server 2008 R2 SP1 o una versione successiva."
+  ${EndIf}
+  ${If} $Runtime == 462
+    ${If} $Arguments == "/S"
+      SetErrorLevel 1603
+      Quit
+    ${EndIf}
+    MessageBox MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION "Per avviare Server Patch Manager è necessario Microsoft .NET Framework 4.6.2.$\r$\n$\r$\nVuoi installarlo ora usando il pacchetto offline incluso? Il componente resterà installato sul server. Il server non verrà riavviato automaticamente." IDYES accepted
+    SetErrorLevel 1602
+    Quit
+  ${EndIf}
+
+  accepted:
+  ClearErrors
+  Call CreateWorkspace
+  ${If} $Runtime == 462
+    Call InstallFramework
+    Delete "$Workspace\framework.exe"
+  ${EndIf}
 
   ClearErrors
-  SetOutPath "$INSTDIR"
   File "${App}\ServerPatch.exe"
   File "${App}\ServerPatch.exe.config"
   File "${App}\ServerPatch.Core.dll"
   File "${App}\ServerPatch.Windows.dll"
   File "${App}\ServerPatch.Desktop.dll"
-  SetOutPath "$INSTDIR\notices"
-  File "notices\*"
-  SetOutPath "$INSTDIR"
-  WriteUninstaller "$INSTDIR\Uninstall.exe"
-  WriteRegStr HKLM "${UninstallKey}" "DisplayName" "${Product}"
-  WriteRegStr HKLM "${UninstallKey}" "DisplayVersion" "${ProductVersion}"
-  WriteRegStr HKLM "${UninstallKey}" "DisplayIcon" "$INSTDIR\ServerPatch.exe"
-  WriteRegStr HKLM "${UninstallKey}" "InstallLocation" "$INSTDIR"
-  WriteRegStr HKLM "${UninstallKey}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
-  WriteRegStr HKLM "${UninstallKey}" "QuietUninstallString" '"$INSTDIR\Uninstall.exe" /S'
-  WriteRegDWORD HKLM "${UninstallKey}" "NoModify" 1
-  WriteRegDWORD HKLM "${UninstallKey}" "NoRepair" 1
-  CreateShortcut "$SMPROGRAMS\${Product}.lnk" "$INSTDIR\ServerPatch.exe"
-  CreateShortcut "$DESKTOP\${Product}.lnk" "$INSTDIR\ServerPatch.exe"
   ${If} ${Errors}
-    !insertmacro StopSetup 1603 "Setup could not install all files or shortcuts. Close the application and check permissions."
+    !insertmacro Stop 1603 "Impossibile estrarre i file di Server Patch Manager."
   ${EndIf}
-  Call PreparePackages
-
-!ifdef ArchiveDigest
-  SetOutPath "$PLUGINSDIR\Deployment\Feed"
-  File "..\artifacts\customer\Feed\*.nupkg"
-  File "..\artifacts\customer\Feed\SHA256SUMS"
-!ifdef IncludeProfile
-  SetOutPath "$PLUGINSDIR\Deployment"
-  File "..\artifacts\customer\profile.json"
-!endif
-  SetOutPath "$INSTDIR"
-  ClearErrors
-  ExecWait '"$INSTDIR\ServerPatch.exe" provision "$PLUGINSDIR\Deployment" ${ArchiveDigest}' $Code
+  ${If} $Arguments == "/S"
+    ExecWait '"$Workspace\ServerPatch.exe" portable-check' $Code
+  ${Else}
+    ExecWait '"$Workspace\ServerPatch.exe"' $Code
+  ${EndIf}
   ${If} ${Errors}
-  ${OrIf} $Code != 0
-    !insertmacro StopSetup 1603 "The approved archive could not be imported. Check the package manifest and active maintenance sessions."
+    !insertmacro Stop 1603 "Windows non è riuscito ad avviare Server Patch Manager."
   ${EndIf}
-!endif
-
-  SetOutPath "$INSTDIR"
-  ${IfNot} ${Silent}
-    ClearErrors
-    Exec '"$INSTDIR\ServerPatch.exe"'
-    ${If} ${Errors}
-      !insertmacro StopSetup 1603 "Windows could not launch Server Patch Manager."
-    ${EndIf}
-  ${EndIf}
-  SetErrorLevel $Status
-SectionEnd
-
-Section "Uninstall"
-  !insertmacro MachinePaths
-  Delete "$SMPROGRAMS\${Product}.lnk"
-  Delete "$DESKTOP\${Product}.lnk"
-  Delete "$INSTDIR\ServerPatch.exe"
-  Delete "$INSTDIR\ServerPatch.exe.config"
-  Delete "$INSTDIR\ServerPatch.Core.dll"
-  Delete "$INSTDIR\ServerPatch.Windows.dll"
-  Delete "$INSTDIR\ServerPatch.Desktop.dll"
-  Delete "$INSTDIR\notices\Chocolatey-LICENSE.txt"
-  Delete "$INSTDIR\notices\Chocolatey-NOTICE.txt"
-  Delete "$INSTDIR\notices\Chocolatey-CREDITS.md"
-  RMDir "$INSTDIR\notices"
-  Delete "$INSTDIR\Uninstall.exe"
-  RMDir "$INSTDIR"
-  DeleteRegKey HKLM "${UninstallKey}"
+  Call Cleanup
+  SetErrorLevel $Code
 SectionEnd

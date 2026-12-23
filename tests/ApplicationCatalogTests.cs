@@ -19,7 +19,7 @@ internal static class ApplicationCatalogTests
         FileName = $"{id}.{version}.nupkg", Hash = new string('b', 64)
     };
 
-    private sealed class Machine : IInventory, IFeed, IPackages
+    private sealed class Machine : IInventory, IFeed, IPackages, IOnlineUpdates
     {
         public readonly Settings Settings = new() { OnlineSource = Source };
         public readonly List<AppInfo> Apps = new();
@@ -28,7 +28,7 @@ internal static class ApplicationCatalogTests
         public readonly FeedSnapshot Archive = new() { Path = "approved", Hash = new string('a', 64) };
         public bool MissingCli, InvalidFeed;
         public readonly ApplicationCatalog Catalog;
-        public Machine() => Catalog = new ApplicationCatalog(this, this, this);
+        public Machine() => Catalog = new ApplicationCatalog(this, this, this, this);
         public List<AppInfo> Read() => Apps;
         public FeedSnapshot Current(string cachePath) =>
             InvalidFeed ? throw new InvalidDataException("Modified package.") : Archive;
@@ -45,6 +45,20 @@ internal static class ApplicationCatalogTests
                 Package("300.0", query + ".extras"), Package("99.9", query)
             });
         }
+
+        public bool CatalogUnavailable;
+        public Task<PackageInfo> FindAsync(AppInfo app, CancellationToken token)
+        {
+            if (CatalogUnavailable) throw new IOException("Catalog unavailable.");
+            return Task.FromResult(new PackageInfo
+            {
+                Id = app.PackageId, Version = "128.0", CatalogVersion = "128.0", Hash = new string('a', 64),
+                Source = "https://dl.google.com/test.exe", FileName = "installer." + app.Installer
+            });
+        }
+        public Task ValidateAsync(AppChange app, CancellationToken token) => throw new NotSupportedException();
+        public Task<ItemResult> ApplyAsync(AppChange app, Action<ProgressEvent> progress, Action beforeInstall) =>
+            throw new NotSupportedException();
 
         public Task<FeedSnapshot> ExecuteAsync(FeedRequest request, Settings settings, List<AppInfo> inventory,
             Action<ProgressEvent> progress, CancellationToken token) => throw new NotSupportedException();
@@ -84,12 +98,10 @@ internal static class ApplicationCatalogTests
             "Changed previous version availability invalidates approval");
 
         machine.Managed.Add(Package("120.0.0", Chrome.ToUpperInvariant()));
-        row = (await machine.Discover(true)).Single();
+        row = (await machine.Discover()).Single();
         Check.Equal(PackageAction.Update, row.Offer.Action, "Matching installed Chocolatey package");
         Check.True(!row.Offer.AllowMissing, "Previous version exists");
-        Check.Equal("122.0", row.Offer.Target.Version, "Online discovery cannot override a local offer");
-        Check.True(row.Status.Contains("200.0"), "Online monitoring selects an exact stable version");
-        Check.Equal(browser.UpstreamId, machine.Queries.Single(), "Query approved upstream metadata");
+        Check.Equal("122.0", row.Offer.Target.Version, "Local discovery remains bound to the archive");
 
         var change = row.Offer;
         void Validate() => ApplicationCatalog.ValidateTarget(settings, change, archive);
@@ -145,16 +157,28 @@ internal static class ApplicationCatalogTests
         Check.True((await machine.Discover()).Single().Offer == null, "Do not adopt an installation under two package IDs");
         machine.Managed.Clear();
         machine.InvalidFeed = true;
-        Check.True((await machine.Discover(true)).Single().Offer == null, "Online results cannot replace a broken feed");
+        Check.True((await machine.Discover()).Single().Offer == null, "Do not replace a broken archive with an online offer");
         machine.InvalidFeed = false;
         machine.MissingCli = true;
         row = (await machine.Discover()).Single();
-        Check.True(row.Offer == null && row.Status.Contains("Chocolatey unavailable"), "Inventory without Chocolatey");
+        Check.True(row.Offer == null && row.Status.Contains("Chocolatey non disponibile"), "Inventory without Chocolatey");
         Check.Throws<OperationCanceledException>(() => catalog.DiscoverAsync(settings, false, null,
             new CancellationToken(true)).GetAwaiter().GetResult(), "Cancelled discovery");
         settings.OnlineSource = "";
-        Check.Throws<InvalidOperationException>(() => machine.Discover(true).GetAwaiter().GetResult(),
-            "An online source is required");
+        machine.InvalidFeed = true;
+        var direct = (await machine.Discover(true)).Single();
+        Check.Equal(PackageAction.Online, direct.Offer.Action, "No technician, source, CLI or archive for online updates");
+        Check.Equal(0, machine.Queries.Count, "No Chocolatey lookup for online offers");
+        ApplicationCatalog.ValidateTarget(settings, direct.Offer, null);
+        direct.Offer.Target.Hash = "";
+        Check.Throws<InvalidOperationException>(() => ApplicationCatalog.ValidateTarget(settings, direct.Offer, null),
+            "Missing online digest");
+        settings.Policies[Chrome].Hold = true;
+        Check.True((await machine.Discover(true)).Single().Offer == null, "Hold applies to online discovery");
+        settings.Policies[Chrome].Hold = false;
+        machine.CatalogUnavailable = true;
+        var unavailable = (await machine.Discover(true)).Single();
+        Check.True(unavailable.LookupFailed && unavailable.Offer == null, "Surface failed catalog access");
         await Associations();
     }
 

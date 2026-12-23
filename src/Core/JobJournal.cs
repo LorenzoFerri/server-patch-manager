@@ -22,7 +22,7 @@ public sealed class JobJournal
     {
         var active = store.History().FirstOrDefault(j => Safety.Active(j.Phase));
         if (active != null)
-            throw new InvalidOperationException($"Session {active.Id} is {active.Phase}. Review it in Sessions first.");
+            throw new InvalidOperationException($"Sessione {active.Id} · {DisplayText.PhaseName(active.Phase)}. Controllala in «Sessioni» prima di proseguire.");
     }
 
     public static Job Create(HostSnapshot snapshot) => new()
@@ -55,7 +55,7 @@ public sealed class JobJournal
         try { job.ReportPath = reports.Write(job); }
         catch (Exception ex)
         {
-            job.Warnings.Add("Report unavailable. " + ex.Message);
+            job.Warnings.Add("Rapporto non disponibile. " + ex.Message);
             if (job.Phase == Phase.Completed) job.Phase = Phase.Warnings;
         }
         store.Save(job);

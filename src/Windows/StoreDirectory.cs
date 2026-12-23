@@ -15,10 +15,10 @@ public static class StoreDirectory
     public static string OpenMachine()
     {
         if (!Windows)
-            throw new PlatformNotSupportedException("The machine store requires Windows.");
+            throw new PlatformNotSupportedException("L'archivio locale richiede Windows.");
         string parent = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
         if (string.IsNullOrEmpty(parent))
-            throw new DirectoryNotFoundException("The system application data directory is unavailable.");
+            throw new DirectoryNotFoundException("La cartella di sistema dei dati delle applicazioni non è disponibile.");
         return Create(Path.Combine(parent, "ServerPatchManager"));
     }
 
@@ -31,9 +31,9 @@ public static class StoreDirectory
         string full = Path.GetFullPath(path);
         DirectoryInfo parent = Directory.GetParent(full);
         if (parent == null || !parent.Exists)
-            throw new DirectoryNotFoundException("A parent directory must already exist.");
+            throw new DirectoryNotFoundException("La cartella superiore deve già esistere.");
         if (Windows && new DriveInfo(Path.GetPathRoot(full)).DriveType != DriveType.Fixed)
-            throw new IOException("Private machine storage requires a fixed local volume.");
+            throw new IOException("Per l'archivio protetto è necessario un disco locale fisso.");
         CheckParents(parent);
         if (Windows)
         {
@@ -58,20 +58,20 @@ public static class StoreDirectory
     {
         for (var item = directory; item != null; item = item.Parent)
             if ((File.GetAttributes(item.FullName) & FileAttributes.ReparsePoint) != 0)
-                throw new IOException("Storage cannot use a linked directory.");
+                throw new IOException("Il percorso dell'archivio non può contenere collegamenti ad altre cartelle.");
     }
 
     internal static void VerifyDirectory(string path, SecurityIdentifier reader = null)
     {
         if ((File.GetAttributes(path) & (FileAttributes.ReparsePoint | FileAttributes.Directory)) != FileAttributes.Directory)
-            throw new IOException("A regular storage directory is required.");
+            throw new IOException("Per l'archivio è necessaria una cartella ordinaria.");
         if (Windows) VerifyAccess(Directory.GetAccessControl(path), reader);
     }
 
     public static void VerifyFile(string path)
     {
         if ((File.GetAttributes(path) & (FileAttributes.ReparsePoint | FileAttributes.Directory)) != 0)
-            throw new IOException("A regular storage file is required.");
+            throw new IOException("Per l'archivio è necessario un file ordinario.");
         if (Windows) VerifyAccess(File.GetAccessControl(path));
     }
 
@@ -101,7 +101,7 @@ public static class StoreDirectory
     {
         var owner = acl.GetOwner(typeof(SecurityIdentifier));
         if (!acl.AreAccessRulesProtected || !(Administrators.Equals(owner) || SystemAccount.Equals(owner)))
-            throw new UnauthorizedAccessException("The machine store requires a protected ACL and a trusted owner.");
+            throw new UnauthorizedAccessException("L'archivio locale richiede un elenco di controllo degli accessi (ACL) protetto e un proprietario attendibile.");
 
         bool system = false, admin = false;
         bool canRead = reader == null || Administrators.Equals(reader) || SystemAccount.Equals(reader);
@@ -109,14 +109,14 @@ public static class StoreDirectory
         {
             if (rule.AccessControlType != AccessControlType.Allow ||
                 (rule.PropagationFlags & PropagationFlags.InheritOnly) != 0)
-                throw new UnauthorizedAccessException("Unexpected access rule on private machine storage.");
+                throw new UnauthorizedAccessException("Regola di accesso imprevista nell'archivio protetto.");
             if (Administrators.Equals(rule.IdentityReference)) admin = rule.FileSystemRights == FileSystemRights.FullControl;
             else if (SystemAccount.Equals(rule.IdentityReference)) system = rule.FileSystemRights == FileSystemRights.FullControl;
             else if (rule.IdentityReference.Equals(reader) &&
                 rule.FileSystemRights == (FileSystemRights.ReadAndExecute | FileSystemRights.Synchronize)) canRead = true;
-            else throw new UnauthorizedAccessException("Private machine storage grants unexpected access.");
+            else throw new UnauthorizedAccessException("L'archivio protetto concede autorizzazioni non previste.");
         }
         if (!admin || !system || !canRead)
-            throw new UnauthorizedAccessException("Required permissions are missing from machine storage.");
+            throw new UnauthorizedAccessException("Nell'archivio locale mancano le autorizzazioni necessarie.");
     }
 }

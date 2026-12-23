@@ -25,7 +25,7 @@ internal static class SchedulerRuntime
         var files = Directory.GetFileSystemEntries(directory);
         var names = files.Select(Path.GetFileName).ToArray();
         if (Required.Except(names).Any() || names.Except(Required).Any(name => name != Configuration))
-            throw new InvalidDataException("The scheduled runtime has missing or unexpected files.");
+            throw new InvalidDataException("Nella copia del programma usata per le attività pianificate mancano alcuni file o sono presenti file imprevisti.");
         return files;
     }
 
@@ -45,7 +45,7 @@ internal static class SchedulerRuntime
     {
         string source = Assembly.GetEntryAssembly().Location;
         if (!string.Equals(Path.GetFileName(source), EntryPoint, StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException("Scheduling requires the packaged ServerPatch application.");
+            throw new InvalidOperationException("Per pianificare gli interventi è necessario il pacchetto completo di ServerPatch.");
 
         var runtime = StoreDirectory.Create(Path.Combine(root, "Runtime"));
         var scratch = StoreDirectory.Create(Path.Combine(runtime, Guid.NewGuid().ToString("N")));
@@ -56,11 +56,11 @@ internal static class SchedulerRuntime
                 var file = Path.Combine(Path.GetDirectoryName(source), name);
                 if (name == Configuration && !File.Exists(file)) continue;
                 if ((File.GetAttributes(file) & FileAttributes.ReparsePoint) != 0)
-                    throw new InvalidDataException("Runtime files cannot be links.");
+                    throw new InvalidDataException("I file del programma non possono essere collegamenti.");
 
                 using var input = File.OpenRead(file);
                 if (name != Configuration && AssemblyName.GetAssemblyName(file).Name != Path.GetFileNameWithoutExtension(name))
-                    throw new InvalidDataException("Unexpected assembly identity for " + name);
+                    throw new InvalidDataException("L’identità dell’assembly non corrisponde a quella prevista per " + name);
                 using var output = StoreDirectory.CreateFile(Path.Combine(scratch, name));
                 input.CopyTo(output);
                 output.Flush(true);
@@ -80,14 +80,14 @@ internal static class SchedulerRuntime
     internal static string Validate(string root, string hash)
     {
         if (hash == null || hash.Length != 64 || hash.Any(c => !Uri.IsHexDigit(c)))
-            throw new InvalidDataException("Invalid scheduled runtime fingerprint.");
+            throw new InvalidDataException("L’impronta della copia del programma per le attività pianificate non è valida.");
         var runtime = Path.Combine(root, "Runtime");
         var directory = Path.Combine(runtime, hash);
         StoreDirectory.VerifyDirectory(runtime);
         StoreDirectory.VerifyDirectory(directory);
         foreach (var path in Files(directory)) StoreDirectory.VerifyFile(path);
         if (Fingerprint(directory) != hash)
-            throw new InvalidDataException("Scheduled runtime files changed after approval.");
+            throw new InvalidDataException("I file del programma per le attività pianificate sono cambiati dopo l’approvazione.");
         return Path.Combine(directory, EntryPoint);
     }
 }

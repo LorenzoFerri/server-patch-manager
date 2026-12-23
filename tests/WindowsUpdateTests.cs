@@ -79,7 +79,7 @@ internal static class WindowsUpdateTests
         source.SearchError = 0;
         source.Rows.Clear();
         Check.True(adapter.Verify(batch).All(x => !x.Success), "Disappearing from the catalog does not confirm installation");
-        Check.True(adapter.Diagnose().Any(x => x.Contains("did not identify")), "Unknown restart cause stays unknown");
+        Check.True(adapter.Diagnose().Any(x => x.Contains("non ha identificato")), "Unknown restart cause stays unknown");
         Check.Equal(0, adapter.History().Count, "An empty history needs no range query");
 
         source.Rows.Add(server);

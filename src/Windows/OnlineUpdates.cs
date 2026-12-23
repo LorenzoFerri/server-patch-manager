@@ -1,0 +1,165 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Net.Http;
+using System.Runtime.Serialization;
+using System.Runtime.Serialization.Json;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using ServerPatch.Core;
+
+namespace ServerPatch.Windows;
+
+// Read Microsoft community manifests directly. No WinGet client, package source
+// registration, local feed, downloaded scripts or credentials on the target host.
+public sealed class OnlineUpdates : IOnlineUpdates, IDisposable
+{
+    private readonly HttpClient client;
+    private readonly IInventory inventory;
+    private readonly PublisherInstaller installer;
+    private readonly int build;
+    private readonly bool os64;
+
+    public OnlineUpdates(IInventory inventory, string root) : this(inventory, root, new HttpClientHandler
+    {
+        AllowAutoRedirect = false, UseCookies = false, UseDefaultCredentials = false
+    }, Environment.OSVersion.Version.Build, Environment.Is64BitOperatingSystem) { }
+
+    internal OnlineUpdates(IInventory inventory, string root, HttpMessageHandler handler, int build, bool os64)
+    {
+        this.inventory = inventory;
+        this.build = build;
+        this.os64 = os64;
+        client = new HttpClient(handler)
+        {
+            MaxResponseContentBufferSize = 4 * 1024 * 1024,
+            Timeout = TimeSpan.FromSeconds(45)
+        };
+        client.DefaultRequestHeaders.UserAgent.ParseAdd("ServerPatchManager/" + typeof(OnlineUpdates).Assembly.GetName().Version);
+        installer = new PublisherInstaller(root, client);
+    }
+
+    public void Dispose() => client.Dispose();
+
+    [DataContract]
+    private sealed class Entry
+    {
+        [DataMember(Name = "type")] public string Type { get; set; }
+        [DataMember(Name = "name")] public string Name { get; set; }
+    }
+
+    private static string Folder(string id) =>
+        "manifests/" + char.ToLowerInvariant(id[0]) + "/" + string.Join("/", id.Split('.').Select(Uri.EscapeDataString));
+
+    private async Task<byte[]> ReadAsync(string url, CancellationToken token)
+    {
+        try
+        {
+            using var response = await client.GetAsync(url, token).ConfigureAwait(false);
+            if (response.StatusCode is HttpStatusCode.Forbidden or (HttpStatusCode)429)
+                throw new IOException("Accesso al catalogo GitHub negato o limite di richieste raggiunto.");
+            if (response.StatusCode != HttpStatusCode.OK)
+                throw new IOException($"Catalogo WinGet non disponibile (HTTP {(int)response.StatusCode}).");
+            return await response.Content.ReadAsByteArrayAsync().ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested)
+        {
+            throw new TimeoutException("Il catalogo WinGet non ha risposto in tempo.");
+        }
+        catch (HttpRequestException ex)
+        {
+            throw new IOException("Connessione al catalogo WinGet non riuscita. Verifica rete, proxy e TLS.", ex);
+        }
+    }
+
+    public async Task<PackageInfo> FindAsync(AppInfo app, CancellationToken token)
+    {
+        var id = OnlineRules.Identifier(app, build, os64);
+        var url = "https://api.github.com/repos/microsoft/winget-pkgs/contents/" + Folder(id) + "?ref=master";
+        var data = await ReadAsync(url, token).ConfigureAwait(false);
+        string version;
+        try
+        {
+            using var stream = new MemoryStream(data, false);
+            var entries = (Entry[])new DataContractJsonSerializer(typeof(Entry[])).ReadObject(stream);
+            if (entries == null || entries.Length >= 1000)
+                throw new InvalidDataException("Elenco delle versioni assente o incompleto.");
+            version = entries.Where(e => e?.Type == "dir" && OnlineRules.VersionInChannel(app, e.Name))
+                .Select(e => e.Name).OrderByDescending(Versions.Parse).ThenByDescending(v => v, StringComparer.Ordinal)
+                .FirstOrDefault();
+        }
+        catch (SerializationException ex) { throw new InvalidDataException("Risposta del catalogo non valida.", ex); }
+        if (version == null) throw new NotSupportedException("Nessuna versione stabile compatibile nel catalogo.");
+        return await ResolveAsync(app, id, version, token).ConfigureAwait(false);
+    }
+
+    private async Task<PackageInfo> ResolveAsync(AppInfo app, string id, string version, CancellationToken token)
+    {
+        if (!OnlineRules.VersionInChannel(app, version))
+            throw new InvalidDataException("La versione richiesta non appartiene al canale approvato.");
+        var url = "https://raw.githubusercontent.com/microsoft/winget-pkgs/master/" + Folder(id) +
+            "/" + version + "/" + Uri.EscapeDataString(id) + ".installer.yaml";
+        var bytes = await ReadAsync(url, token).ConfigureAwait(false);
+        string yaml;
+        try { yaml = new UTF8Encoding(false, true).GetString(bytes); }
+        catch (DecoderFallbackException ex) { throw new InvalidDataException("Manifesto WinGet non valido.", ex); }
+        return OnlineRules.Select(app, version, build, os64, yaml);
+    }
+
+    private void CheckInventory(AppChange change, bool installed)
+    {
+        var app = change.Before;
+        var current = inventory.Read().SingleOrDefault(candidate => !candidate.PerUser && candidate.PackageId == app.PackageId);
+        if (current == null || current.ProductId != app.ProductId || current.Architecture != app.Architecture ||
+            current.Channel != app.Channel || current.Locale != app.Locale || current.Installer != app.Installer ||
+            current.Advanced != app.Advanced || current.LocalOnly || current.Publisher != app.Publisher ||
+            (!installed && (current.Key != app.Key || current.Name != app.Name)) ||
+            !Versions.Same(current.Version, installed ? change.Target.Version : app.Version))
+            throw new InvalidOperationException(installed
+                ? "Windows non ha confermato la versione installata. Verifica il programma."
+                : "Il programma è cambiato. Esegui una nuova ricerca.");
+    }
+
+    public async Task ValidateAsync(AppChange change, CancellationToken token)
+    {
+        var app = change.Before;
+        var target = change.Target;
+        var id = OnlineRules.Identifier(app, build, os64);
+        if (change.Action != PackageAction.Online || string.IsNullOrEmpty(app.PackageId) ||
+            app.PackageId != target.Id || !Versions.Valid(target.Version) ||
+            Versions.Compare(target.Version, app.Version) <= 0)
+            throw new InvalidOperationException("Aggiornamento online non valido.");
+        CheckInventory(change, false);
+        // Re-resolve the exact approved release, never substitute the latest.
+        var approved = await ResolveAsync(app, id, target.CatalogVersion, token).ConfigureAwait(false);
+        if (approved.Source != target.Source || approved.Hash != target.Hash || approved.FileName != target.FileName ||
+            approved.Version != target.Version || approved.Notes != target.Notes)
+            throw new InvalidDataException("Il pacchetto è cambiato. Esegui una nuova ricerca e verifica il piano.");
+    }
+
+    public async Task<ItemResult> ApplyAsync(AppChange change, Action<ProgressEvent> progress, Action beforeInstall)
+    {
+        await ValidateAsync(change, CancellationToken.None).ConfigureAwait(false);
+        var result = await installer.ApplyAsync(change, progress, () =>
+        {
+            CheckInventory(change, false);
+            beforeInstall();
+        }).ConfigureAwait(false);
+        if (!result.Success) return result;
+        try
+        {
+            CheckInventory(change, true);
+            result.Message = result.Restart ? "Versione verificata. Riavvio necessario." : "Versione verificata.";
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            result.Success = false;
+            result.RequiredReview = true;
+            result.Message = ex.Message;
+        }
+        return result;
+    }
+}

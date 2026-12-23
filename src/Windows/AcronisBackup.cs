@@ -43,7 +43,7 @@ public sealed class AcronisBackup : IBackup, IDisposable
             string host = request.Host.Trim();
             string tenant = request.Tenant.Trim();
             if (host.Length == 0 || !(Regex.IsMatch(tenant, @"\A[0-9]{1,20}\z") || Guid.TryParseExact(tenant, "D", out _)))
-                throw new ArgumentException("Specify the machine name and its numeric tenant ID or tenant UUID.");
+                throw new ArgumentException("Specifica il nome del server e l'ID numerico o l'UUID del tenant.");
 
             bool import = !string.IsNullOrEmpty(request.JsonPath);
             string endpoint = import ? "" : Endpoint(request.ApiHost, tenant, secret);
@@ -58,14 +58,14 @@ public sealed class AcronisBackup : IBackup, IDisposable
                 var page = import ? ReadFile(request.JsonPath) :
                     await FetchAsync(endpoint, after, secret, token).ConfigureAwait(false);
                 var observed = AcronisResponse.ParseTime(page.Timestamp)
-                    ?? throw new InvalidDataException("The Acronis query timestamp is missing or invalid.");
+                    ?? throw new InvalidDataException("La data e l'ora della richiesta ad Acronis mancano o non sono valide.");
                 var cursors = page.Paging.Cursors;
                 if (seen.Count == 0 && !string.IsNullOrEmpty(cursors.Before))
-                    throw new InvalidDataException("The first page of the backup snapshot is missing.");
+                    throw new InvalidDataException("Manca la prima pagina del riepilogo dei backup.");
                 if (cursors.Total is int total)
                 {
                     if (expected.HasValue && total != expected)
-                        throw new InvalidDataException("The Acronis result set changed while reading pages.");
+                        throw new InvalidDataException("I risultati di Acronis sono cambiati durante la lettura delle pagine.");
                     expected = total;
                 }
 
@@ -75,28 +75,28 @@ public sealed class AcronisBackup : IBackup, IDisposable
                 {
                     var identity = item?.Context;
                     if (identity == null || string.IsNullOrWhiteSpace(identity.Type))
-                        throw new InvalidDataException("Missing Acronis resource identity.");
+                        throw new InvalidDataException("Mancano i dati identificativi della risorsa Acronis.");
                     if (identity.Type != "resource.machine") continue;
                     if (string.IsNullOrWhiteSpace(identity.TenantId) || string.IsNullOrWhiteSpace(identity.Name))
-                        throw new InvalidDataException("Missing Acronis machine name or tenant ID.");
+                        throw new InvalidDataException("Manca il nome del server o l'ID del tenant Acronis.");
                     if (!tenant.Equals(identity.TenantId, StringComparison.OrdinalIgnoreCase)) continue;
                     string name = host.Contains(".") ? identity.Name : identity.Name.Split('.')[0];
                     if (!host.Equals(name, StringComparison.OrdinalIgnoreCase)) continue;
                     if (match != null)
-                        throw new InvalidDataException("Multiple machines match this tenant and host.");
+                        throw new InvalidDataException("Più server corrispondono al tenant e al nome indicati.");
                     match = Snapshot(item, observed);
                 }
 
                 after = cursors.After;
                 if (string.IsNullOrEmpty(after)) break;
-                if (import) throw new InvalidDataException("Import a complete, single-page resource snapshot.");
+                if (import) throw new InvalidDataException("Importa un riepilogo completo delle risorse in una sola pagina.");
                 if (after.Length > 4096 || !seen.Add(after) || seen.Count > 1000)
-                    throw new InvalidDataException("Invalid or excessive Acronis pagination.");
+                    throw new InvalidDataException("La paginazione di Acronis non è valida o supera i limiti consentiti.");
             } while (true);
 
             if (expected.HasValue && expected != read)
-                throw new InvalidDataException("The Acronis resource count does not match the response.");
-            if (match == null) throw new InvalidDataException("No machine matches this tenant and host.");
+                throw new InvalidDataException("Il numero di risorse ricevute non corrisponde al totale indicato da Acronis.");
+            if (match == null) throw new InvalidDataException("Nessun server corrisponde al tenant e al nome indicati.");
             token.ThrowIfCancellationRequested();
             return match.Assess(host, tenant, request.MaxHours, new DateTimeOffset(clock.UtcNow, TimeSpan.Zero));
         }
@@ -116,7 +116,7 @@ public sealed class AcronisBackup : IBackup, IDisposable
         foreach (var entry in resource.Policies)
         {
             if (string.IsNullOrWhiteSpace(entry?.Type))
-                throw new InvalidDataException("A policy is missing its type.");
+                throw new InvalidDataException("Manca il tipo di una delle regole di protezione.");
             if (entry.Type != "policy.backup.machine") continue;
             snapshot.Policies.Add(new BackupAttempt
             {
@@ -130,7 +130,7 @@ public sealed class AcronisBackup : IBackup, IDisposable
     private static AcronisResponse ReadFile(string path)
     {
         using var stream = File.OpenRead(path);
-        if (stream.Length > MaxPageBytes) throw new InvalidDataException("Backup snapshot exceeds 8 MiB.");
+        if (stream.Length > MaxPageBytes) throw new InvalidDataException("Il riepilogo dei backup supera gli 8 MiB.");
         // Windows text exports may include a byte-order mark. The JSON reader expects bare UTF-8.
         using var text = new StreamReader(stream, new UTF8Encoding(false, true), detectEncodingFromByteOrderMarks: true);
         using var input = new MemoryStream(Encoding.UTF8.GetBytes(text.ReadToEnd()));
@@ -141,9 +141,9 @@ public sealed class AcronisBackup : IBackup, IDisposable
     {
         string host = apiHost.Trim().ToLowerInvariant();
         if (!Regex.IsMatch(host, @"\A[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.acronis\.(?:com|cloud)\z"))
-            throw new ArgumentException("Use the Acronis datacenter host name without a URL or path.");
+            throw new ArgumentException("Inserisci solo il nome host del centro dati Acronis, senza protocollo né percorso.");
         if (string.IsNullOrEmpty(secret) || !Regex.IsMatch(secret, @"\A[A-Za-z0-9._~+/-]+=*\z"))
-            throw new ArgumentException("Supply a temporary read-only bearer token without the Bearer prefix.");
+            throw new ArgumentException("Inserisci un token temporaneo di sola lettura senza il prefisso Bearer.");
         return $"https://{host}/api/resource_management/v4/resource_statuses?type=resource.machine&tenant_id={tenant}&limit=100";
     }
 
@@ -156,17 +156,17 @@ public sealed class AcronisBackup : IBackup, IDisposable
         {
             using var response = await client.SendAsync(request, token).ConfigureAwait(false);
             if (response.StatusCode != HttpStatusCode.OK)
-                throw new InvalidDataException($"Acronis returned HTTP {(int)response.StatusCode}.");
+                throw new InvalidDataException($"Acronis ha restituito il codice HTTP {(int)response.StatusCode}.");
             using var input = await response.Content.ReadAsStreamAsync().ConfigureAwait(false);
             return AcronisResponse.Read(input);
         }
         catch (HttpRequestException)
         {
-            throw new IOException("Could not retrieve an Acronis status page. Check network access and response size.");
+            throw new IOException("Impossibile leggere una pagina di stato di Acronis. Verifica la connessione di rete e le dimensioni della risposta.");
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested)
         {
-            throw new TimeoutException("The Acronis request timed out.");
+            throw new TimeoutException("Tempo di attesa scaduto per la richiesta ad Acronis.");
         }
     }
 }

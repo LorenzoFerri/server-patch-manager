@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Linq;
 using System.Windows.Forms;
+using ServerPatch.Core;
 using ServerPatch.Desktop;
 
 namespace ServerPatch.DesktopSmoke;
@@ -73,64 +74,147 @@ internal static class Program
         }
 
         DataGridView Grid() => Visible(form).OfType<DataGridView>().Single();
-        TextBox Filter() => Visible(form).OfType<TextBox>().Single(t => t.AccessibleName == "Filter rows");
+        TextBox Filter() => Visible(form).OfType<TextBox>().Single(t => t.AccessibleName == "Filtra righe");
         string Output() => Visible(form).OfType<TextBox>().Single(t => t.ReadOnly && t.Multiline).Text;
-        bool HiddenSelection() => Visible(form).OfType<Label>().Any(l => l.Text.EndsWith("1 hidden", StringComparison.Ordinal));
+        bool HiddenSelection() => Visible(form).OfType<Label>().Any(l => l.Text.EndsWith("Nascoste 1", StringComparison.Ordinal));
+        string Summary() => Visible(form).OfType<Label>().Single(l => l.AccessibleName == "Riepilogo aggiornamenti").Text;
+
+        void VerifyGuide()
+        {
+            var controls = Visible(form).ToArray();
+            var guide = controls.Single(c => c.AccessibleName == "Guida ai comandi");
+            Check(guide.Width > 0 && guide.Height > 0, "Action guide has no visible space.");
+            var explanations = Visible(guide).OfType<Label>().Select(l => l.Text).ToArray();
+            foreach (var button in controls.OfType<Button>())
+            {
+                Check(!string.IsNullOrWhiteSpace(button.AccessibleDescription), "Missing guide for " + button.Text);
+                if (button.Dock == DockStyle.Top || button.Text == "Nascondi guida") continue;
+                Check(explanations.Contains(button.AccessibleDescription), "Invisible explanation for " + button.Text);
+                Check(button.Width > 0 && button.Height > 0 && button.Right <= button.Parent.ClientSize.Width,
+                    "Clipped action button " + button.Text);
+            }
+            foreach (var grid in controls.OfType<DataGridView>())
+                Check(grid.Height > grid.ColumnHeadersHeight, "Clipped table " + grid.AccessibleName);
+        }
 
         Check(scenario.Subscribed && form.Text.Contains("TEST-SERVER"), "Server inspection did not complete.");
+        VerifyGuide();
         if (size.Width == 1280 && Environment.GetEnvironmentVariable("SERVERPATCH_PREVIEW") is string preview)
         {
             using var screenshot = new Bitmap(form.Width, form.Height);
             form.DrawToBitmap(screenshot, new Rectangle(Point.Empty, form.Size));
             screenshot.Save(preview, System.Drawing.Imaging.ImageFormat.Png);
         }
-        Click("View unfinished maintenance (1)");
-        Check(Output().Contains("in-progress") && Output().Contains("00:12:00"), "Session focus or elapsed time was lost.");
-        Click("View log");
-        Check(Output() == "in-progress revision 0", "The wrong session log opened.");
+        Click("Nascondi guida");
+        Click("Applicazioni");
+        Check(!Visible(form).Any(c => c.AccessibleName == "Guida ai comandi"), "Compact mode lost after navigation.");
+        Click("Mostra guida");
+        VerifyGuide();
+        Click("Server");
+        Click("Interventi in sospeso (1)");
+        VerifyGuide();
+        Check(Output().Contains("in-corso") && Output().Contains("00:12:00"), "Session focus or elapsed time was lost.");
+        Click("Apri registro");
+        VerifyGuide();
+        Check(Output() == "in-corso revisione 0", "The wrong session log opened.");
         scenario.PublishChange();
         Application.DoEvents(); // Deliver the watcher notification queued by BeginInvoke.
-        Check(Output() == "in-progress revision 1", "Log did not refresh after a change.");
+        Check(Output() == "in-corso revisione 1", "Log did not refresh after a change.");
 
         Click("Windows Update");
-        Click("Scan Windows");
+        Click("Scansiona Windows");
+        VerifyGuide();
         var patches = Grid();
-        Check(patches.RowCount == 3 && patches.Rows[2].Cells[0].ReadOnly, "Excluded update can be selected.");
+        Check(patches.RowCount == 4 && patches.Rows[2].Cells[0].ReadOnly, "Excluded update can be selected.");
         patches.Rows[1].Cells[0].Value = true;
         Filter().Text = "KB54321";
         Check(HiddenSelection(), "The hidden SQL selection was lost.");
-        Click("Select visible non-SQL");
+        Click("Seleziona visibili non SQL");
         Filter().Clear();
         Check(true.Equals(patches.Rows[0].Cells[0].Value) && false.Equals(patches.Rows[1].Cells[0].Value),
             "Bulk selection retained hidden SQL.");
 
-        Click("Applications");
-        Click("Check archive");
-        Click("Select visible standard updates");
-        Filter().Text = "Other";
+        Click("Applicazioni");
+        Click("Cerca nell’archivio");
+        Click("Seleziona standard visibili");
+        Filter().Text = "Altra";
         Check(HiddenSelection(), "The hidden application was lost.");
-        Click("Maintenance plan");
-        Click("Preview only");
+        Click("Piano di intervento");
+        VerifyGuide();
+        Click("Anteprima");
         var draft = scenario.Draft;
         Check(draft?.Apps.Single().Target.Id == "example" && draft.Updates.Single().Kb == "KB54321",
             "Preview did not include the exact selected updates.");
         Check(!draft.LicenseApproved && !draft.BackupConfirmed, "Preview granted approval.");
 
-        Click("Package archive");
+        // Stale filters and consents from previous manual checks must not affect Check all.
+        Visible(form).OfType<CheckBox>().Single(c => c.Text.StartsWith("Ho verificato")).Checked = true;
+        Click("Windows Update");
+        Filter().Text = "Aggiornamento SQL";
+        Click("Server");
+        Click("Cerca aggiornamenti");
+        Check(scenario.WindowsChecks == 2 && scenario.OnlineChecks == 1 && scenario.ArchiveChecks == 1,
+            "Combined check must read Windows and online offers once, without opening an archive.");
+        Check(Summary().Contains("Windows Update") && Summary().Contains("Applicazioni"), "Missing combined summary.");
+        Click("Anteprima");
+        draft = scenario.Draft;
+        Check(draft.Apps.Single().Action == PackageAction.Online && draft.Apps.Single().Target.Id == "example" &&
+            draft.Updates.Single().Kb == "KB54321", "Combined check did not select exactly the standard updates.");
+        Check(!draft.LicenseApproved && !draft.BackupConfirmed && !draft.AdvancedApproved &&
+            !draft.SqlApproved && !draft.AllowAdoption && draft.RestartUtc == 0, "Scan granted or retained consent.");
+
+        scenario.WindowsUnavailable = true;
+        scenario.PartialLookup = true;
+        Click("Server");
+        Click("Cerca aggiornamenti");
+        Check(Summary().Contains("WSUS non disponibile") && Summary().Contains("Ricerche non riuscite"),
+            "Partial check did not surface source and product failures.");
+        Click("Anteprima");
+        Check(scenario.Draft.Updates.Count == 0 && scenario.Draft.Apps.Single().Action == PackageAction.Online,
+            "Unavailable Windows source retained old patches or suppressed applications.");
+
+        scenario.WindowsUnavailable = false;
+        scenario.AppsUnavailable = true;
+        Click("Server");
+        Click("Cerca aggiornamenti");
+        Check(Summary().Contains("Servizio del produttore non disponibile") && !Summary().Contains("WSUS non disponibile"),
+            "Application failure or Windows recovery missing from the summary.");
+        Click("Anteprima");
+        Check(scenario.Draft.Apps.Count == 0 && scenario.Draft.Updates.Single().Kb == "KB54321" &&
+            scenario.ArchiveChecks == 1, "Online failure reused stale offers or switched to an archive.");
+        scenario.WindowsUnavailable = true;
+        Click("Server");
+        Click("Cerca aggiornamenti");
+        Check(Summary().Contains("WSUS non disponibile") && Summary().Contains("Servizio del produttore non disponibile") &&
+            !Visible(form).OfType<Button>().Single(b => b.Text == "Verifica e autorizza…").Enabled,
+            "A failed scan should show both failures and prevent empty submissions.");
+        scenario.WindowsUnavailable = scenario.AppsUnavailable = scenario.PartialLookup = false;
+        Click("Applicazioni");
+        Click("Cerca online");
+        Check(Filter().Text == "" && Grid().RowCount == 3, "Combined check retained the old application filter.");
+        Click("Seleziona standard visibili");
+        Click("Rivedi piano");
+        Click("Anteprima");
+        Check(scenario.Draft.Apps.Single().Action == PackageAction.Online, "Online-only selection included advanced offers.");
+
+        Click("Archivio pacchetti");
+        VerifyGuide();
         Check(Grid().RowCount == 1, "Archive was not loaded.");
-        Click("Update history");
-        Click("Read update history");
+        Click("Cronologia");
+        VerifyGuide();
+        Click("Carica cronologia");
         Check(Grid().RowCount == 2, "History was not loaded.");
         Visible(form).OfType<CheckBox>().Single().Checked = true;
-        Check(Grid().RowCount == 1 && Grid().Rows[0].Cells[1].Value.Equals("Other update"),
+        Check(Grid().RowCount == 1 && Grid().Rows[0].Cells[1].Value.Equals("Altro aggiornamento"),
             "Definition update filter did not isolate KB2267602.");
-        Click("Catalog");
+        Click("Catalogo");
+        VerifyGuide();
         Check(Visible(form).OfType<DataGridView>().Count(g => g.RowCount > 0) == 1, "Product catalog did not load.");
 
         Click("Server");
-        Click("Refresh server");
-        Click("Maintenance plan");
-        Click("Preview only");
+        Click("Aggiorna dati");
+        Click("Piano di intervento");
+        Click("Anteprima");
         Check(scenario.Draft.Apps.Count == 0 && scenario.Draft.Updates.Count == 0, "Refresh retained selections.");
         form.Close();
         Check(!scenario.Subscribed, "Window did not release its watcher.");

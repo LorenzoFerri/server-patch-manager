@@ -7,6 +7,7 @@ namespace ServerPatch.Core;
 
 public sealed class AppRow
 {
+    public bool LookupFailed { get; set; }
     public AppInfo App { get; set; } = new();
     public AppChange Offer { get; set; }
     public string Status { get; set; } = "";

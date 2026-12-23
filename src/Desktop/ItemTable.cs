@@ -28,7 +28,7 @@ internal sealed class ItemTable<T> : UserControl where T : class
         ColumnHeadersBorderStyle = DataGridViewHeaderBorderStyle.None
     };
     private readonly List<Func<T, object>> columns = new();
-    private readonly TextBox search = Ui.Entry("Filter rows", 180);
+    private readonly TextBox search = Ui.Entry("Filtra righe", 180);
     private readonly Label counter = Ui.Caption("");
     private readonly HashSet<T> checks = new();
     private readonly Func<T, bool> selectable;
@@ -56,7 +56,7 @@ internal sealed class ItemTable<T> : UserControl where T : class
         {
             grid.Columns.Add(new DataGridViewCheckBoxColumn
             {
-                HeaderText = "Pick", AutoSizeMode = DataGridViewAutoSizeColumnMode.AllCells,
+                HeaderText = "Scegli", AutoSizeMode = DataGridViewAutoSizeColumnMode.AllCells,
                 MinimumWidth = 42, SortMode = DataGridViewColumnSortMode.NotSortable
             });
             grid.CurrentCellDirtyStateChanged += (_, _) =>
@@ -87,7 +87,7 @@ internal sealed class ItemTable<T> : UserControl where T : class
         ResizeRows();
         search.TextChanged += (_, _) => Render();
         Controls.Add(grid);
-        Controls.Add(Ui.Row(Ui.Caption("Filter"), search, counter));
+        Controls.Add(Ui.Row(Ui.Caption("Filtro"), search, counter));
     }
 
     private void ResizeRows()
@@ -128,7 +128,7 @@ internal sealed class ItemTable<T> : UserControl where T : class
         }
     }
 
-    public T RequireRow() => Current ?? throw new InvalidOperationException("Select a row first.");
+    public T RequireRow() => Current ?? throw new InvalidOperationException("Seleziona una riga.");
 
     public void ClearFilter() => search.Clear();
 
@@ -195,11 +195,11 @@ internal sealed class ItemTable<T> : UserControl where T : class
 
     private void UpdateCounter()
     {
-        counter.Text = $"{grid.RowCount} of {all.Length} rows";
+        counter.Text = $"Righe {grid.RowCount} di {all.Length}";
         if (selectable == null) return;
         int hidden = checks.Count - grid.Rows.Cast<DataGridViewRow>().Count(r => checks.Contains((T)r.Tag));
-        counter.Text += $"   /   {checks.Count} selected";
-        if (hidden != 0) counter.Text += $"   /   {hidden} hidden";
+        counter.Text += $"   /   Selezionate {checks.Count}";
+        if (hidden != 0) counter.Text += $"   /   Nascoste {hidden}";
         counter.ForeColor = hidden > 0 ? Ui.Warning : Ui.Muted;
     }
 }

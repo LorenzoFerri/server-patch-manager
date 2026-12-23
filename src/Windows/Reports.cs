@@ -64,10 +64,10 @@ public sealed class Reports : IReports
     {
         using var zip = new ZipArchive(output, ZipArchiveMode.Create, true);
         using var log = new StreamWriter(zip.CreateEntry("diagnostic.txt").Open(), Utf8);
-        log.WriteLine("Windows build " + job.Baseline.Build.ToString(CultureInfo.InvariantCulture));
-        log.WriteLine("Phase " + job.Phase);
-        log.WriteLine($"Start {Time(job.StartedUtc)} / End {Time(job.EndedUtc)}");
-        log.WriteLine($"Apps {job.Apps.Count} / Patches {job.Updates.Count} / Warnings {job.Warnings.Count}");
+        log.WriteLine("Build di Windows " + job.Baseline.Build.ToString(CultureInfo.InvariantCulture));
+        log.WriteLine("Stato " + DisplayText.PhaseName(job.Phase));
+        log.WriteLine($"Inizio {Time(job.StartedUtc)} / Fine {Time(job.EndedUtc)}");
+        log.WriteLine($"Applicazioni {job.Apps.Count} / Aggiornamenti Windows {job.Updates.Count} / Avvisi {job.Warnings.Count}");
         var products = new HashSet<string>(Products.Catalog().Select(item => item.ProductId), StringComparer.Ordinal);
         foreach (var app in job.Apps)
             if (products.Contains(app.Before.ProductId) && Versions.Valid(app.Before.Version) && Versions.Valid(app.Target.Version))
@@ -76,7 +76,8 @@ public sealed class Reports : IReports
         {
             string code = result.Code ?? "";
             if (!Regex.IsMatch(code, @"\A(?:0[xX][0-9A-Fa-f]{1,8}|-?[0-9]{1,10})\z")) code = "";
-            log.WriteLine($"Success {result.Success} / Restart {result.Restart} / Review {result.RequiredReview} / Code {code}");
+            log.WriteLine($"Operazione riuscita {DisplayText.YesNo(result.Success)} / Riavvio {DisplayText.YesNo(result.Restart)} / " +
+                $"Controllo richiesto {DisplayText.YesNo(result.RequiredReview)} / Codice {code}");
         }
     }
 
@@ -114,7 +115,7 @@ public sealed class Reports : IReports
 
         if (html)
         {
-            writer.WriteLine("<!doctype html><html lang=\"en\"><meta charset=\"utf-8\">");
+            writer.WriteLine("<!doctype html><html lang=\"it\"><meta charset=\"utf-8\">");
             writer.WriteLine("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">");
             writer.WriteLine("<title>Server Patch Manager</title><style>" +
                 "body{font:16px/1.45 'Segoe UI',sans-serif;color:#14232d;margin:4% auto;max-width:60rem;padding:0 1.5rem}" +
@@ -122,31 +123,32 @@ public sealed class Reports : IReports
                 "p{border-top:1px solid #d1dce2;padding:.4rem 0;margin:0;white-space:pre-wrap;overflow-wrap:anywhere}" +
                 "</style><body>");
         }
-        Line("h1", job.Host + " / " + job.Phase);
+        Line("h1", job.Host + " / " + DisplayText.PhaseName(job.Phase));
         Line("p", job.Status);
         var baseline = job.Baseline;
-        Section("Session", new[]
+        Section("Sessione", new[]
         {
-            $"Job {job.Id} / Operator {job.OperatorSid}",
-            $"{baseline.OS} / Build {baseline.Build} / Update source {baseline.Source}",
-            $"Window {Time(job.StartUtc)} – {Time(job.EndUtc)} / Planned restart {Time(job.RestartUtc)}",
-            $"Started {Time(job.StartedUtc)} / Ended {Time(job.EndedUtc)} / Last update {Time(job.UpdatedUtc)}",
-            $"Restart needed {job.RestartNeeded} / Verified {job.Checked} / Review needed {job.NeedsReview}",
-            $"Applications {job.Apps.Count} / Windows updates {job.Updates.Count} / Results {job.Results.Count}"
+            $"Attività {job.Id} / Operatore {job.OperatorSid}",
+            $"{baseline.OS} / Build {baseline.Build} / Origine aggiornamenti {baseline.Source}",
+            $"Finestra di manutenzione {Time(job.StartUtc)} – {Time(job.EndUtc)} / Riavvio previsto {Time(job.RestartUtc)}",
+            $"Inizio {Time(job.StartedUtc)} / Fine {Time(job.EndedUtc)} / Ultimo aggiornamento {Time(job.UpdatedUtc)}",
+            $"Riavvio necessario {DisplayText.YesNo(job.RestartNeeded)} / Verifica completata {DisplayText.YesNo(job.Checked)} / " +
+                $"Controllo richiesto {DisplayText.YesNo(job.NeedsReview)}",
+            $"Applicazioni {job.Apps.Count} / Aggiornamenti Windows {job.Updates.Count} / Risultati {job.Results.Count}"
         });
-        Section("Warnings", job.Warnings);
-        Section("Results", job.Results.Select(item =>
-            $"{(item.Success ? "Succeeded" : "Failed")} · {item.Name} {item.Version} [{item.Code}] " +
-            $"{item.Message}{(item.Restart ? " · Restart required" : "")}{(item.RequiredReview ? " · Review required" : "")}"));
-        Section("Approved applications", job.Apps.Select(item =>
-            $"{item.Action} · {item.Before.Name} {item.Before.Version} → {item.Target.Id} {item.Target.Version}"));
-        Section("Windows selection", job.Updates.Select(item =>
-            $"{item.Kb} {item.Title} · {item.Id} rev {item.Revision}"));
-        if (job.Backup != null) Section("Backup check", new[] { Time(job.Backup.CheckedUtc) + " · " + job.Backup.Summary });
+        Section("Avvisi", job.Warnings);
+        Section("Risultati", job.Results.Select(item =>
+            $"{(item.Success ? "Operazione riuscita" : "Operazione non riuscita")} · {item.Name} {item.Version} [{item.Code}] " +
+            $"{item.Message}{(item.Restart ? " · Riavvio necessario" : "")}{(item.RequiredReview ? " · Controllo richiesto" : "")}"));
+        Section("Applicazioni approvate", job.Apps.Select(item =>
+            $"{DisplayText.ActionName(item.Action)} · {item.Before.Name} {item.Before.Version} → {item.Target.Id} {item.Target.Version}"));
+        Section("Aggiornamenti Windows selezionati", job.Updates.Select(item =>
+            $"{item.Kb} {item.Title} · {item.Id} rev. {item.Revision}"));
+        if (job.Backup != null) Section("Verifica del backup", new[] { Time(job.Backup.CheckedUtc) + " · " + job.Backup.Summary });
         if (!string.IsNullOrEmpty(baseline.ApplicationIssue))
-            Section("Application upgrades", new[] { baseline.ApplicationIssue });
-        Section("Machine checks", baseline.Issues.Concat(baseline.Notes));
-        Section("Event log", job.Log);
+            Section("Archivio Chocolatey facoltativo", new[] { baseline.ApplicationIssue });
+        Section("Controlli sul server", baseline.Issues.Concat(baseline.Notes));
+        Section("Registro eventi", job.Log);
         if (html) writer.WriteLine("</body></html>");
     }
 }

@@ -45,11 +45,11 @@ public sealed class WindowsUpdates : IUpdates
         searcher.Online = online;
         searcher.CanAutomaticallyUpgradeService = false;
         if (!online) searcher.IncludePotentiallySupersededUpdates = true;
-        dynamic result = WindowsUpdateJob.Run("Windows Update search",
+        dynamic result = WindowsUpdateJob.Run("Ricerca degli aggiornamenti con Windows Update",
             (_, done) => searcher.BeginSearch(criteria, done, null),
             job => searcher.EndSearch(job), TimeSpan.FromMinutes(30), null);
         if ((int)result.ResultCode != Succeeded)
-            throw new InvalidOperationException("Windows Update returned an incomplete search.");
+            throw new InvalidOperationException("Windows Update ha restituito risultati di ricerca incompleti.");
         var rows = new List<object>();
         foreach (object update in result.Updates) rows.Add(update);
         return rows;
@@ -128,25 +128,25 @@ public sealed class WindowsUpdates : IUpdates
             Exclusive = impact == 2
         };
 
-        if (!system && !sql) patch.Reason = "Unrecognized or mixed product metadata.";
-        else if (classes.Count == 0 || classes.Contains("Unsupported")) patch.Reason = "Unsupported update classification.";
+        if (!system && !sql) patch.Reason = "Metadati di prodotto non riconosciuti o misti.";
+        else if (classes.Count == 0 || classes.Contains("Unsupported")) patch.Reason = "Classificazione dell’aggiornamento non supportata.";
         else if (sql && classes.Any(c => c is not ("Security" or "Critical")))
-            patch.Reason = "SQL Server requires a security or critical update.";
-        else if ((int)update.DeploymentAction != 1 || (bool)update.BrowseOnly) patch.Reason = "Optional or unassigned deployment.";
+            patch.Reason = "Per SQL Server sono ammessi solo aggiornamenti di sicurezza o critici.";
+        else if ((int)update.DeploymentAction != 1 || (bool)update.BrowseOnly) patch.Reason = "Aggiornamento facoltativo o non assegnato.";
         else if (impact is < 0 or > 2 || (bool)behavior.CanRequestUserInput || (bool)update.CanRequireSource)
-            patch.Reason = "Installation may require interaction or source media.";
+            patch.Reason = "L’installazione potrebbe richiedere un intervento dell’utente o il supporto di installazione.";
         else if (!(bool)update.EulaAccepted)
         {
             patch.License = (string)update.EulaText ?? "";
-            if (string.IsNullOrWhiteSpace(patch.License)) patch.Reason = "License text is unavailable.";
+            if (string.IsNullOrWhiteSpace(patch.License)) patch.Reason = "Testo della licenza non disponibile.";
             else patch.LicenseHash = Digest(patch.License);
         }
         patch.Allowed = patch.Reason.Length == 0;
         if (patch.Allowed)
         {
-            patch.Reason = patch.Sql ? "SQL approval required" : "Eligible";
-            if (patch.Exclusive) patch.Reason += " · Install separately";
-            if (patch.LicenseHash.Length > 0) patch.Reason += " · Review license";
+            patch.Reason = patch.Sql ? "Approvazione SQL richiesta" : "Idoneo";
+            if (patch.Exclusive) patch.Reason += " · Da installare separatamente";
+            if (patch.LicenseHash.Length > 0) patch.Reason += " · Esaminare la licenza";
         }
         return patch;
     }
@@ -159,21 +159,21 @@ public sealed class WindowsUpdates : IUpdates
     private static List<object> Resolve(object session, List<Patch> patches)
     {
         if (patches.Count > 1 && patches.Any(p => p.Exclusive))
-            throw new InvalidOperationException("An exclusive update must be scheduled separately.");
+            throw new InvalidOperationException("Un aggiornamento esclusivo deve essere pianificato separatamente.");
         if (patches.Select(p => p.Id).Distinct(StringComparer.OrdinalIgnoreCase).Count() != patches.Count)
-            throw new InvalidOperationException("Duplicate update selection.");
+            throw new InvalidOperationException("Lo stesso aggiornamento è stato selezionato più volte.");
 
         var offers = Search(session, Available, true).ToDictionary(x => (string)Id(((dynamic)x).Identity));
         var resolved = new List<object>();
         foreach (var selected in patches)
         {
             if (!selected.Allowed || !offers.TryGetValue(selected.Id, out var offer))
-                throw new InvalidOperationException($"Update {selected.Id} is unavailable. Scan again.");
+                throw new InvalidOperationException($"L’aggiornamento {selected.Id} non è disponibile. Ripetere la ricerca.");
             var current = Describe(offer);
             if (!current.Allowed || current.Revision != selected.Revision || current.Sql != selected.Sql ||
                 current.Exclusive != selected.Exclusive || current.Category != selected.Category ||
                 current.LicenseHash != selected.LicenseHash || current.License != selected.License)
-                throw new InvalidOperationException($"Update {selected.Id} changed. Scan and approve it again.");
+                throw new InvalidOperationException($"L’aggiornamento {selected.Id} è cambiato. Ripetere la ricerca e l’approvazione.");
             resolved.Add(offer);
         }
         return resolved;
@@ -208,7 +208,7 @@ public sealed class WindowsUpdates : IUpdates
         dynamic downloader = ((dynamic)session).CreateUpdateDownloader();
         downloader.Updates = collection;
         Report("Download", -1);
-        dynamic download = WindowsUpdateJob.Run("Windows Update download",
+        dynamic download = WindowsUpdateJob.Run("Download degli aggiornamenti con Windows Update",
             (changed, done) => downloader.BeginDownload(changed, done, null),
             job => downloader.EndDownload(job), TimeSpan.FromHours(2), (p, i) => Report("Download", p, i));
 
@@ -223,9 +223,9 @@ public sealed class WindowsUpdates : IUpdates
         {
             for (int i = 0; i < offers.Count; ++i)
                 result(failures.TryGetValue(i, out int hr)
-                    ? Outcome(patches[i], false, false, hr, "Windows Update download failed.")
-                    : Outcome(patches[i], false, false, null, "Not installed. The batch download was incomplete."));
-            throw new InvalidOperationException("Incomplete Windows Update download. No Windows installation was started.");
+                    ? Outcome(patches[i], false, false, hr, "Download degli aggiornamenti tramite Windows Update non riuscito.")
+                    : Outcome(patches[i], false, false, null, "Aggiornamento non installato. Download del gruppo incompleto."));
+            throw new InvalidOperationException("Download di Windows Update incompleto. L’installazione degli aggiornamenti di Windows non è stata avviata.");
         }
 
         dynamic installer = ((dynamic)session).CreateUpdateInstaller();
@@ -234,20 +234,20 @@ public sealed class WindowsUpdates : IUpdates
         installer.AllowSourcePrompts = false;
         beforeInstall();
         if ((bool)installer.IsBusy || (bool)installer.RebootRequiredBeforeInstallation)
-            throw new InvalidOperationException("Windows Update is busy or needs a restart before installation.");
+            throw new InvalidOperationException("Windows Update è occupato o richiede un riavvio prima dell’installazione.");
 
-        Report("Install", -1);
+        Report("Installazione", -1);
         dynamic installation;
         try
         {
-            installation = WindowsUpdateJob.Run("Windows Update installation",
+            installation = WindowsUpdateJob.Run("Installazione degli aggiornamenti con Windows Update",
                 (changed, done) => installer.BeginInstall(changed, done, null),
-                job => installer.EndInstall(job), TimeSpan.FromHours(4), (p, i) => Report("Install", p, i));
+                job => installer.EndInstall(job), TimeSpan.FromHours(4), (p, i) => Report("Installazione", p, i));
         }
         catch (Exception ex) when (ex is TimeoutException or System.Runtime.InteropServices.COMException)
         {
             foreach (var patch in patches)
-                result(Outcome(patch, false, false, null, "Installation status unknown. Check Windows Update before continuing."));
+                result(Outcome(patch, false, false, null, "Stato dell’installazione sconosciuto. Verificare Windows Update prima di continuare."));
             throw;
         }
 
@@ -260,11 +260,11 @@ public sealed class WindowsUpdates : IUpdates
             bool ok = status == Succeeded;
             complete &= ok;
             var outcome = Outcome(patches[i], ok, (bool)item.RebootRequired, (int)item.HResult,
-                ok ? "Windows Update reported success. Local verification is pending." : "Installation " + Status(status));
+                ok ? "Windows Update ha segnalato che l’installazione è riuscita. In attesa della verifica locale." : "Installazione · " + DisplayText.Result(Status(status)));
             outcome.BatchRestart = batchRestart;
             result(outcome);
         }
-        if (!complete) throw new InvalidOperationException("Windows Update installation was incomplete. Review the individual results.");
+        if (!complete) throw new InvalidOperationException("Installazione tramite Windows Update incompleta. Verificare i singoli risultati.");
     }
 
     private static ItemResult Outcome(Patch patch, bool success, bool restart, int? code, string message) => new()
@@ -284,8 +284,8 @@ public sealed class WindowsUpdates : IUpdates
             // The local service can be absent on a newly provisioned image. Do not
             // register a service, change the source or claim a successful verification.
             return patches.Select(p => Outcome(p, false, false, unavailable.ErrorCode,
-                "0x80248014. Windows Update does not recognize the configured service in its local data store. " +
-                "Check the update source and complete a scan before verifying again.")).ToList();
+                "0x80248014. Windows Update non riconosce il servizio configurato nel proprio archivio locale. " +
+                "Controllare l’origine degli aggiornamenti e completare una ricerca prima di ripetere la verifica.")).ToList();
         }
         var installed = entries.ToLookup(x => (string)Id(((dynamic)x).Identity), x => (int)((dynamic)x).Identity.RevisionNumber);
         return patches.Select(patch =>
@@ -295,9 +295,9 @@ public sealed class WindowsUpdates : IUpdates
             {
                 Id = patch.Id, Name = patch.Title, Version = patch.Revision.ToString(CultureInfo.InvariantCulture),
                 Success = verified, RequiredReview = !verified,
-                Message = verified ? "Installed revision confirmed by local Windows Update." :
-                    installed.Contains(patch.Id) ? "Only a different revision is installed." :
-                    "The local Windows Update catalog could not confirm installation."
+                Message = verified ? "Il catalogo locale di Windows Update conferma l’installazione della revisione." :
+                    installed.Contains(patch.Id) ? "È installata solo una revisione diversa." :
+                    "Il catalogo locale di Windows Update non ha potuto confermare l’installazione."
             };
         }).ToList();
     }
@@ -340,17 +340,17 @@ public sealed class WindowsUpdates : IUpdates
         readState(host);
         var lines = new List<string>
         {
-            $"Update service: {host.Source}", $"Restart pending: {host.PendingRestart}",
-            $"Installer busy: {host.Busy}", $"Automatic restart policy detected: {host.ForcedRestart}"
+            $"Servizio di aggiornamento · {host.Source}", $"Riavvio in sospeso · {DisplayText.YesNo(host.PendingRestart)}",
+            $"Programma di installazione occupato · {DisplayText.YesNo(host.Busy)}", $"Criterio di riavvio automatico rilevato · {DisplayText.YesNo(host.ForcedRestart)}"
         };
         lines.AddRange(host.Issues);
         lines.AddRange(host.Notes);
-        if (host.PendingRestart) WindowsHost.Probe(lines, "Local restart attribution", () =>
+        if (host.PendingRestart) WindowsHost.Probe(lines, "Origine locale della richiesta di riavvio", () =>
         {
             var pending = Search(Session(), "RebootRequired=1", false);
-            if (pending.Count == 0) lines.Add("Windows Update did not identify an individual update requiring restart.");
+            if (pending.Count == 0) lines.Add("Windows Update non ha identificato un aggiornamento specifico che richieda il riavvio.");
             foreach (dynamic entry in pending)
-                lines.Add($"Restart required: {entry.Title} ({Id(entry.Identity)}, revision {entry.Identity.RevisionNumber})");
+                lines.Add($"Riavvio richiesto · {entry.Title} ({Id(entry.Identity)}, revisione {entry.Identity.RevisionNumber})");
         });
         return lines;
     }
@@ -359,27 +359,27 @@ public sealed class WindowsUpdates : IUpdates
     {
         WindowsHost.ReadUpdateState(host);
         // Corroborating signals only. A pending rename does not establish which update ran.
-        WindowsHost.Probe(host.Notes, "Pending file operations", () =>
+        WindowsHost.Probe(host.Notes, "Operazioni sui file in sospeso", () =>
         {
             using var manager = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Session Manager");
             var paths = manager?.GetValue("PendingFileRenameOperations") as string[];
             if (paths?.Any(s => !string.IsNullOrEmpty(s)) == true)
-                host.Notes.Add("Pending file operations detected. Their source is unknown.");
+                host.Notes.Add("Rilevate operazioni sui file in sospeso. L’origine è sconosciuta.");
         });
-        WindowsHost.Probe(host.Notes, "Computer name", () =>
+        WindowsHost.Probe(host.Notes, "Nome computer", () =>
         {
             using var names = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\ComputerName");
             using var current = names?.OpenSubKey("ActiveComputerName");
             using var planned = names?.OpenSubKey("ComputerName");
             if (current?.GetValue("ComputerName") is string active && planned?.GetValue("ComputerName") is string next &&
                 !string.Equals(active, next, StringComparison.OrdinalIgnoreCase))
-                host.Notes.Add("A computer name change is pending.");
+                host.Notes.Add("È in sospeso una modifica del nome del computer.");
         });
-        WindowsHost.Probe(host.Notes, "Domain membership", () =>
+        WindowsHost.Probe(host.Notes, "Appartenenza al dominio", () =>
         {
             using var netlogon = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\Netlogon");
             if (netlogon?.GetValue("JoinDomain") != null || netlogon?.GetValue("AvoidSpnSet") != null)
-                host.Notes.Add("A domain membership change may be pending.");
+                host.Notes.Add("Potrebbe essere in sospeso una modifica dell’appartenenza al dominio.");
         });
     }
 }

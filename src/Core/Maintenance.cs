@@ -16,6 +16,7 @@ public sealed class Maintenance
     private readonly IPackages packages;
     private readonly IUpdates updates;
     private readonly IFeed feed;
+    private readonly IOnlineUpdates onlineUpdates;
     private readonly IInventory inventory;
     private readonly JobJournal journal;
     private PlanReview review;
@@ -24,7 +25,7 @@ public sealed class Maintenance
 
     public Maintenance(IStore store, IClock clock, IHost host, IReadiness readiness,
         IScheduler scheduler, IPackages packages, IUpdates updates, IFeed feed,
-        IInventory inventory, JobJournal journal)
+        IInventory inventory, JobJournal journal, IOnlineUpdates onlineUpdates)
     {
         this.store = store;
         this.clock = clock;
@@ -34,6 +35,7 @@ public sealed class Maintenance
         this.packages = packages;
         this.updates = updates;
         this.feed = feed;
+        this.onlineUpdates = onlineUpdates;
         this.inventory = inventory;
         this.journal = journal;
     }
@@ -68,7 +70,7 @@ public sealed class Maintenance
         job.CoordinateDomain = draft.CoordinateDomain;
         if (inspectOnly)
         {
-            job.Status = "Preview only. No changes authorized.";
+            job.Status = "Solo anteprima. Nessuna modifica autorizzata.";
             void Inspect(Action check)
             {
                 try { check(); }
@@ -78,9 +80,7 @@ public sealed class Maintenance
             Inspect(() => CheckHost(job, job.Baseline));
             if (job.Apps.Count > 0)
             {
-                var archive = feed.Current(settings.CachePath);
-                job.FeedHash = archive.Hash;
-                job.FeedPath = archive.Path;
+                var archive = ReadArchive(job, settings, true);
                 foreach (var app in job.Apps)
                     Inspect(() => ApplicationCatalog.ValidateTarget(settings, app, archive));
             }
@@ -93,21 +93,31 @@ public sealed class Maintenance
         return job;
     }
 
+    private FeedSnapshot ReadArchive(Job job, Settings settings, bool preview)
+    {
+        if (job.Apps.All(a => a.Action == PackageAction.Online)) return null;
+        var current = feed.Current(settings.CachePath);
+        if (preview)
+        {
+            job.FeedPath = current.Path;
+            job.FeedHash = current.Hash;
+        }
+        Require(current.Path == job.FeedPath && current.Hash == job.FeedHash, "L’archivio dei pacchetti approvato è cambiato.");
+        return current;
+    }
+
     private async Task ValidateTargets(Job job, Settings settings, bool preview)
     {
         if (job.Apps.Count > 0)
         {
-            var current = feed.Current(settings.CachePath);
-            if (preview)
-            {
-                job.FeedPath = current.Path;
-                job.FeedHash = current.Hash;
-            }
-            Require(current.Path == job.FeedPath && current.Hash == job.FeedHash, "The approved package archive changed.");
+            var current = ReadArchive(job, settings, preview);
             foreach (var change in job.Apps)
             {
                 ApplicationCatalog.ValidateTarget(settings, change, current);
-                await packages.ValidateAsync(change, job.FeedPath, CancellationToken.None).ConfigureAwait(false);
+                if (change.Action == PackageAction.Online)
+                    await onlineUpdates.ValidateAsync(change, CancellationToken.None).ConfigureAwait(false);
+                else
+                    await packages.ValidateAsync(change, job.FeedPath, CancellationToken.None).ConfigureAwait(false);
             }
         }
         if (job.Updates.Count != 0) updates.Validate(job.Updates);
@@ -118,10 +128,10 @@ public sealed class Maintenance
         using var admission = store.Acquire();
         journal.EnsureIdle();
         var approved = Interlocked.Exchange(ref review, null) ??
-            throw new InvalidOperationException("Preview this plan before submitting it.");
+            throw new InvalidOperationException("Controlla l’anteprima del piano prima di confermarlo.");
         var job = approved.Restore(preview, store.ReadSettings());
         var current = host.Inspect();
-        Require(current.OperatorSid == job.OperatorSid, "The approving user changed.");
+        Require(current.OperatorSid == job.OperatorSid, "L’utente che approva il piano è cambiato.");
         CheckHost(job, current);
         CheckPlan(job, clock.UtcNow);
         Timing.CheckMargin(job, clock.UtcNow);
@@ -129,7 +139,7 @@ public sealed class Maintenance
         {
             using var lease = store.Lease(job.Id);
             scheduler.Register(job);
-            try { journal.Record(job, Phase.Scheduled, "Waiting for the approved maintenance window."); }
+            try { journal.Record(job, Phase.Scheduled, "In attesa della finestra di manutenzione approvata."); }
             catch
             {
                 scheduler.Remove(job, false);
@@ -138,7 +148,7 @@ public sealed class Maintenance
         }
         else
         {
-            journal.Record(job, Phase.Running, "Starting maintenance.");
+            journal.Record(job, Phase.Running, "Avvio della manutenzione.");
             Completion = Task.Run(async () =>
             {
                 using var lease = store.Lease(job.Id);
@@ -157,9 +167,9 @@ public sealed class Maintenance
         switch (mode)
         {
             case "run" when job.Phase == Phase.Scheduled:
-                if (clock.UtcNow < job.StartUtc) throw new InvalidOperationException("The start time has not arrived.");
+                if (clock.UtcNow < job.StartUtc) throw new InvalidOperationException("L’orario di inizio non è ancora arrivato.");
                 if (clock.UtcNow >= job.StartUtc + job.GraceMinutes * Timing.Minute)
-                    Finish(job, Phase.Failed, "Start tolerance expired. Nothing was installed.");
+                    Finish(job, Phase.Failed, "È scaduto il margine di tolleranza per l’avvio. Nessuna installazione eseguita.");
                 else await Run(job).ConfigureAwait(false);
                 break;
             case "restart" when job.Phase == Phase.WaitingRestart:
@@ -170,7 +180,7 @@ public sealed class Maintenance
                 catch (Exception ex) { RequireReview(job, ex); }
                 break;
             default:
-                throw new InvalidOperationException("This session does not expect that worker.");
+                throw new InvalidOperationException("Questa sessione non prevede l’esecuzione di questa attività.");
         }
         return job;
     }
@@ -187,10 +197,10 @@ public sealed class Maintenance
         try
         {
             job.StartedUtc = clock.UtcNow;
-            journal.Record(job, Phase.Running, "Rechecking server and all selected versions.");
+            journal.Record(job, Phase.Running, "Nuova verifica del server e di tutte le versioni selezionate.");
             var current = host.Inspect();
             CheckHost(job, current);
-            Require(!MissingCritical(job, current).Any(), "A critical service or share disappeared before execution.");
+            Require(!MissingCritical(job, current).Any(), "Prima dell’esecuzione un servizio critico o una condivisione non risulta più disponibile.");
             job.Baseline.RunningServices = current.RunningServices;
             job.Baseline.Shares = current.Shares;
             await ValidateTargets(job, store.ReadSettings(), false).ConfigureAwait(false);
@@ -206,10 +216,22 @@ public sealed class Maintenance
             foreach (var change in job.Apps)
             {
                 Guard(job);
-                changing = true;
-                var result = await packages.ApplyAsync(change, job.FeedPath, Progress).ConfigureAwait(false);
+                ItemResult result;
+                if (change.Action == PackageAction.Online)
+                {
+                    result = await onlineUpdates.ApplyAsync(change, Progress, () =>
+                    {
+                        Guard(job);
+                        changing = true;
+                    }).ConfigureAwait(false);
+                }
+                else
+                {
+                    changing = true;
+                    result = await packages.ApplyAsync(change, job.FeedPath, Progress).ConfigureAwait(false);
+                }
                 Capture(result);
-                Require(result.Success && !result.RequiredReview, "Application maintenance stopped. Check the installer result.");
+                Require(result.Success && !result.RequiredReview, "Manutenzione delle applicazioni interrotta. Controlla l’esito dell’installazione.");
                 if (job.RestartNeeded || host.Inspect().PendingRestart)
                 {
                     job.RestartNeeded = true;
@@ -225,23 +247,23 @@ public sealed class Maintenance
                     changing = true;
                 }).ConfigureAwait(false);
             }
-            Require(job.Results.All(r => r.Success && !r.RequiredReview), "An installer reported an incomplete result.");
+            Require(job.Results.All(r => r.Success && !r.RequiredReview), "Un programma di installazione ha segnalato un risultato incompleto.");
             job.RestartNeeded |= host.Inspect().PendingRestart;
             if (job.Results.Count != job.Apps.Count + job.Updates.Count)
             {
-                Require(job.RestartNeeded && job.Results.Count > 0, "Missing installer results.");
-                job.Warnings.Add("A restart interrupted the batch. Review unprocessed items in a new plan.");
+                Require(job.RestartNeeded && job.Results.Count > 0, "Mancano gli esiti di alcune installazioni.");
+                job.Warnings.Add("La richiesta di riavvio ha interrotto le operazioni. Esamina gli elementi rimasti in un nuovo piano.");
             }
             if (!job.RestartNeeded) Verify(job, false);
             else if (job.RestartUtc == 0)
             {
-                job.Warnings.Add("A manual restart and verification are required.");
-                Finish(job, Phase.Warnings, "Restart required. No automatic restart was authorized.");
+                job.Warnings.Add("Riavvia manualmente il server e verifica le modifiche.");
+                Finish(job, Phase.Warnings, "È necessario un riavvio. Il riavvio automatico non è stato autorizzato.");
             }
             else
             {
                 job.RestartUtc = Timing.RestartSlot(job, clock.UtcNow);
-                journal.Record(job, Phase.WaitingRestart, "Waiting for the approved restart. Host checks will run again.");
+                journal.Record(job, Phase.WaitingRestart, "In attesa del riavvio approvato. I controlli sul server verranno ripetuti.");
                 scheduler.ScheduleRestart(job);
             }
         }
@@ -255,7 +277,7 @@ public sealed class Maintenance
     private void RequestRestart(Job job)
     {
         void CheckSlot() => Require(clock.UtcNow >= job.RestartUtc && clock.UtcNow < job.RestartUtc + Timing.Minute &&
-            clock.UtcNow < job.EndUtc, "Outside the approved restart minute.");
+            clock.UtcNow < job.EndUtc, "Il riavvio è consentito solo nel minuto approvato.");
         try
         {
             CheckSlot();
@@ -264,11 +286,11 @@ public sealed class Maintenance
             {
                 host.AcquireDomainLock(job);
                 job.DomainLockHeld = true;
-                journal.Record(job, Phase.RestartRequested, "Domain restart lock acquired.");
+                journal.Record(job, Phase.RestartRequested, "Acquisito il blocco per coordinare i riavvii nel dominio.");
                 CheckHost(job, host.Inspect(), true);
             }
             CheckSlot();
-            journal.Record(job, Phase.RestartRequested, "Restart requested. Awaiting verification after startup.");
+            journal.Record(job, Phase.RestartRequested, "Riavvio richiesto. In attesa della verifica dopo l’avvio.");
             scheduler.Restart();
         }
         catch (Exception ex)
@@ -281,21 +303,21 @@ public sealed class Maintenance
 
     private void Verify(Job job, bool afterBoot)
     {
-        journal.Record(job, Phase.Verifying, "Verifying installed versions and server health.");
+        journal.Record(job, Phase.Verifying, "Verifica delle versioni installate e dello stato del server.");
         if (afterBoot) readiness.WaitForServices(job);
         var current = host.Inspect();
         Require(current.Host.Equals(job.Host, StringComparison.OrdinalIgnoreCase) && current.Admin &&
             current.Role == job.Baseline.Role && current.Server && !current.Cluster &&
             current.Build == job.Baseline.Build && current.HyperV == job.Baseline.HyperV &&
             current.Issues.Count == 0 && !current.Busy && !current.PendingRestart,
-            "Cannot confirm server health. " + string.Join(" ", current.Issues));
+            "Impossibile confermare il corretto funzionamento del server. " + string.Join(" ", current.Issues));
         Require(current.BootId.Length > 0 && (current.BootId != job.Baseline.BootId) == afterBoot,
-            "The observed boot does not match the expected restart.");
+            "L’ultimo avvio rilevato non corrisponde al riavvio previsto.");
         if (afterBoot && current.Role >= 4) CheckDomain(job, current);
         var missing = MissingCritical(job, current).ToList();
-        Require(missing.Count == 0, "Missing critical services or shares. " + string.Join(", ", missing));
+        Require(missing.Count == 0, "Servizi critici o condivisioni mancanti. " + string.Join(", ", missing));
         foreach (var name in job.Baseline.RunningServices.Except(current.RunningServices, StringComparer.OrdinalIgnoreCase))
-            job.Warnings.Add("Previously running service stopped: " + name);
+            job.Warnings.Add("Si è arrestato un servizio che era in esecuzione · " + name);
 
         bool Applied(string id) => job.Results.Any(r => r.Id == id && r.Success);
         var apps = job.Apps.Where(a => Applied(a.Target.Id)).ToList();
@@ -305,7 +327,7 @@ public sealed class Maintenance
             foreach (var app in apps)
                 Require(installed.Count(i => !i.PerUser && i.PackageId == app.Target.Id &&
                     i.ProductId == app.Before.ProductId && Versions.Same(i.Version, app.Target.Version)) == 1,
-                    "Installed version not confirmed for " + app.Target.Id);
+                    "Versione installata non confermata per " + app.Target.Id);
         }
         var patches = job.Updates.Where(p => Applied(p.Id)).ToList();
         if (patches.Count > 0)
@@ -315,15 +337,15 @@ public sealed class Maintenance
             {
                 var match = verified.SingleOrDefault(r => r.Id == patch.Id);
                 Require(match != null && match.Success && !match.RequiredReview,
-                    "Windows Update verification failed for " + patch.Title + ". " + match?.Message);
+                    "Verifica di Windows Update non riuscita per " + patch.Title + ". " + match?.Message);
                 job.Results.Single(r => r.Id == patch.Id).Message = match.Message;
             }
         }
         ReleaseDomain(job);
         job.RestartNeeded = false;
         job.Checked = job.Apps.All(a => Applied(a.Target.Id)) && job.Updates.All(p => Applied(p.Id));
-        if (!job.Checked) job.Warnings.Add("The full selection could not be confirmed.");
-        Finish(job, Phase.Completed, job.Checked ? "Installation and host checks completed." : "Partial maintenance verified.");
+        if (!job.Checked) job.Warnings.Add("Impossibile confermare tutti gli aggiornamenti selezionati.");
+        Finish(job, Phase.Completed, job.Checked ? "Installazione e verifiche del server completate." : "Verifica completata solo per una parte degli aggiornamenti.");
     }
 
     private void ReleaseDomain(Job job)
@@ -336,7 +358,7 @@ public sealed class Maintenance
     private void RequireReview(Job job, Exception error)
     {
         job.Warnings.Add(error.Message);
-        journal.Record(job, Phase.ReviewRequired, "Operator review required. " + error.Message);
+        journal.Record(job, Phase.ReviewRequired, "È necessaria una verifica manuale. " + error.Message);
     }
 
     private void Finish(Job job, Phase phase, string message)
@@ -344,7 +366,7 @@ public sealed class Maintenance
         if (job.Deferred)
         {
             try { scheduler.Remove(job, phase != Phase.Cancelled); }
-            catch (Exception ex) { job.Warnings.Add("Task cleanup incomplete. " + ex.Message); }
+            catch (Exception ex) { job.Warnings.Add("Rimozione delle attività pianificate incompleta. " + ex.Message); }
         }
         journal.Finish(job, phase, message);
     }
@@ -353,9 +375,9 @@ public sealed class Maintenance
     {
         using var lease = store.Lease(id);
         var job = store.Load(id);
-        Require(job.Phase is Phase.Scheduled or Phase.WaitingRestart, "Only pending operations can be cancelled.");
-        if (job.RestartNeeded) job.Warnings.Add("Installed changes remain. A manual restart is required.");
-        Finish(job, Phase.Cancelled, "Remaining scheduled operations cancelled.");
+        Require(job.Phase is Phase.Scheduled or Phase.WaitingRestart, "Puoi annullare solo le operazioni in attesa.");
+        if (job.RestartNeeded) job.Warnings.Add("Le modifiche installate restano attive. Riavvia manualmente il server.");
+        Finish(job, Phase.Cancelled, "Operazioni pianificate rimanenti annullate.");
     }
 
     // Recovery never starts an installation or requests a restart.
@@ -363,14 +385,14 @@ public sealed class Maintenance
     {
         using var lease = store.Lease(id);
         var job = store.Load(id);
-        Require(Active(job.Phase) && !scheduler.IsRunning(job), "This session has workers or is already closed.");
+        Require(Active(job.Phase) && !scheduler.IsRunning(job), "La sessione ha attività in corso o è già chiusa.");
         Require(job.Phase != Phase.Scheduled || clock.UtcNow >= job.StartUtc + job.GraceMinutes * Timing.Minute,
-            "Cancel this scheduled session instead.");
+            "Annulla la sessione pianificata.");
         Require(job.Phase != Phase.WaitingRestart || clock.UtcNow >= job.RestartUtc + Timing.Minute,
-            "Cancel the pending restart instead.");
+            "Annulla il riavvio in attesa.");
         var current = host.Inspect();
         Require(current.Admin && current.Host == job.Host && !current.Busy && current.Issues.Count == 0,
-            "Confirm that all installers have exited and host inspection is complete.");
+            "Verifica che tutti i programmi di installazione siano chiusi e che il controllo del server sia completo.");
         if (job.Phase is Phase.RestartRequested or Phase.Verifying or Phase.ReviewRequired &&
             (job.DomainLockHeld || job.Results.Any(r => r.Success)))
         {
@@ -383,7 +405,7 @@ public sealed class Maintenance
             catch (Exception ex) { RequireReview(job, ex); throw; }
             return;
         }
-        Require(!job.DomainLockHeld, "A domain restart lock requires manual review.");
-        Finish(job, Phase.Failed, "Operator closed an interrupted session. No changes were retried.");
+        Require(!job.DomainLockHeld, "Verifica manualmente il blocco dei riavvii nel dominio.");
+        Finish(job, Phase.Failed, "L’operatore ha chiuso una sessione interrotta. Nessuna operazione è stata ripetuta.");
     }
 }

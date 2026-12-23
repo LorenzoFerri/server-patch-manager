@@ -27,6 +27,7 @@ internal static class CompatibilityTests
         Profile("client sharing a server build", 26100, 1, 1, false);
 
         PackageRequirements();
+        ItalianLabels();
 
         // Lab's on-disk journal requires a private directory accessible to administrators.
         if (Environment.OSVersion.Platform == PlatformID.Win32NT)
@@ -39,6 +40,21 @@ internal static class CompatibilityTests
             }
         }
         await MissingCapability();
+    }
+
+    private static void ItalianLabels()
+    {
+        foreach (Phase phase in Enum.GetValues(typeof(Phase)))
+            Check.True(DisplayText.PhaseName(phase) != DisplayText.PhaseName((Phase)(-1)),
+                "Missing Italian session label for " + phase);
+        foreach (PackageAction action in Enum.GetValues(typeof(PackageAction)))
+            Check.True(DisplayText.ActionName(action) != DisplayText.ActionName((PackageAction)(-1)),
+                "Missing Italian package action for " + action);
+        Check.Equal("Installazione", DisplayText.Operation("Install"), "Translated Windows Update operation");
+        Check.Equal("Completata con errori", DisplayText.Result("Succeeded with errors"),
+            "A partial Windows Update success remains distinguishable");
+        Check.Equal("0x80248014", DisplayText.Result("0x80248014"), "Preserve technical codes");
+        Check.Equal("Sì", DisplayText.YesNo(true), "Italian affirmative independent of regional format");
     }
 
     private static void Profile(string release, int build, uint productType, int role, bool eligible)
@@ -149,7 +165,7 @@ internal static class CompatibilityTests
     }
 
     private static Maintenance Dispatcher(Lab lab, IncompleteHost host) =>
-        new(lab.Store, lab, host, lab, lab, lab, lab, lab, lab, new JobJournal(lab.Store, lab, lab));
+        new(lab.Store, lab, host, lab, lab, lab, lab, lab, lab, new JobJournal(lab.Store, lab, lab), lab);
 
     private static async Task MissingCapability()
     {

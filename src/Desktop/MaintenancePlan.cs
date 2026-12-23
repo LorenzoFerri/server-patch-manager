@@ -10,24 +10,26 @@ internal sealed class MaintenancePlan
 {
     private readonly MainWindow window;
     private readonly Label counts = Ui.Heading("");
-    private readonly CheckBox schedule = Ui.Check("Schedule this maintenance");
-    private readonly CheckBox restart = Ui.Check("Permit one restart if required");
-    private readonly CheckBox early = Ui.Check("Allow an earlier restart after installation");
-    private readonly DateTimePicker start = Picker("Start");
-    private readonly DateTimePicker end = Picker("End");
-    private readonly DateTimePicker reboot = Picker("Restart");
-    private readonly CheckBox backup = Ui.Check("I verified backup availability and recovery for this server.");
-    private readonly CheckBox sql = Ui.Check("Allow SQL updates and database downtime.");
-    private readonly CheckBox advanced = Ui.Check("Approve the selected advanced application changes.");
-    private readonly CheckBox adoption = Ui.Check("Adopt selected existing installations into Chocolatey.");
-    private readonly CheckBox missing = Ui.Check("Continue without all previous installer versions.");
-    private readonly CheckBox rdp = Ui.Check("Allow disconnected RDP sessions. Unsaved work may be lost.");
-    private readonly CheckBox hv = Ui.Check("Allow maintenance on this Hyper-V host.");
-    private readonly CheckBox guests = Ui.Check("Accept the listed guest states for maintenance without a restart.");
-    private readonly CheckBox hvRestart = Ui.Check("Allow a Hyper-V host restart when all guests are safely off.");
-    private readonly CheckBox domain = Ui.Check("Approve a domain controller restart.");
-    private readonly CheckBox single = Ui.Check("Accept downtime on the only domain controller.");
-    private readonly CheckBox coordinate = Ui.Check("Coordinate domain controller restarts with the shared PDC lock.");
+    private readonly Label summary = Ui.Caption("");
+    private readonly Button authorize;
+    private readonly CheckBox schedule = Ui.Check("Pianifica intervento");
+    private readonly CheckBox restart = Ui.Check("Consenti un riavvio se necessario");
+    private readonly CheckBox early = Ui.Check("Consenti il riavvio anticipato dopo l’installazione");
+    private readonly DateTimePicker start = Picker("Inizio");
+    private readonly DateTimePicker end = Picker("Fine");
+    private readonly DateTimePicker reboot = Picker("Riavvio");
+    private readonly CheckBox backup = Ui.Check("Ho verificato il backup e la possibilità di ripristinare il server.");
+    private readonly CheckBox sql = Ui.Check("Autorizzo gli aggiornamenti SQL e il fermo dei database.");
+    private readonly CheckBox advanced = Ui.Check("Approvo le modifiche avanzate alle applicazioni selezionate.");
+    private readonly CheckBox adoption = Ui.Check("Affido a Chocolatey la gestione delle installazioni selezionate.");
+    private readonly CheckBox missing = Ui.Check("Procedi anche se mancano pacchetti delle versioni precedenti.");
+    private readonly CheckBox rdp = Ui.Check("Consenti sessioni RDP disconnesse. Rischio di perdere dati non salvati.");
+    private readonly CheckBox hv = Ui.Check("Autorizzo l’intervento su questo host Hyper-V.");
+    private readonly CheckBox guests = Ui.Check("Accetto lo stato indicato delle VM per l’intervento senza riavvio.");
+    private readonly CheckBox hvRestart = Ui.Check("Consenti il riavvio dell’host Hyper-V con tutte le VM spente e inattive.");
+    private readonly CheckBox domain = Ui.Check("Autorizzo il riavvio del controller di dominio.");
+    private readonly CheckBox single = Ui.Check("Accetto il fermo dell’unico controller di dominio.");
+    private readonly CheckBox coordinate = Ui.Check("Coordina i riavvii dei controller con il blocco condiviso sul PDC.");
 
     public Control Content { get; }
 
@@ -40,16 +42,18 @@ internal sealed class MaintenancePlan
     public MaintenancePlan(MainWindow window)
     {
         this.window = window;
+        summary.AccessibleName = "Riepilogo aggiornamenti";
+        summary.MaximumSize = new System.Drawing.Size(500, 0);
         var approvals = Ui.Stack(
-            counts, Ui.Heading("Window in server local time"), schedule,
-            Ui.Row(Ui.Caption("Start"), start, Ui.Caption("End"), end),
+            counts, summary, Ui.Heading("Intervento in ora locale del server"), schedule,
+            Ui.Row(Ui.Caption("Inizio"), start, Ui.Caption("Fine"), end),
             Ui.Row(restart, reboot), early,
-            Ui.Heading("Operator approvals"), backup, sql, advanced, adoption, missing,
-            Ui.Heading("Host-specific permissions"), rdp, hv, guests, hvRestart, domain, single, coordinate);
+            Ui.Heading("Autorizzazioni dell’operatore"), backup, sql, advanced, adoption, missing,
+            Ui.Heading("Autorizzazioni per questo server"), rdp, hv, guests, hvRestart, domain, single, coordinate);
+        authorize = window.Command("Verifica e autorizza…", () => Review(true), true);
         Content = Ui.Layout(approvals, null, Ui.Row(
-            window.Command("Preview only", () => Review(false)),
-            window.Command("Review and authorize…", () => Review(true), true),
-            Ui.Caption("Immediate maintenance never requests a restart.")));
+            window.Command("Anteprima", () => Review(false)), authorize,
+            Ui.Caption("Nessun riavvio automatico per gli interventi immediati.")));
         schedule.CheckedChanged += (_, _) => Toggle();
         restart.CheckedChanged += (_, _) => Toggle();
         hv.CheckedChanged += (_, _) => Toggle();
@@ -68,11 +72,25 @@ internal sealed class MaintenancePlan
         Reset();
     }
 
+    public void ShowScanSummary()
+    {
+        summary.Text = window.Selection.ScanSummary;
+        summary.ForeColor = window.Selection.Incomplete ? Ui.Warning : Ui.Muted;
+        summary.Visible = summary.Text.Length != 0;
+    }
+
     private void Reset()
     {
         foreach (var flag in new[] { backup, sql, advanced, adoption, missing, restart, hv, guests, hvRestart, domain, single, coordinate, early, rdp })
             flag.Checked = false;
-        counts.Text = $"Applications    {window.Selection.Apps.Selected.Count}     /     Windows updates    {window.Selection.Patches.Selected.Count}";
+        var apps = window.Selection.Apps.Selected;
+        var patches = window.Selection.Patches.Selected;
+        authorize.Enabled = patches.Count + apps.Count > 0;
+        counts.Text = $"Selezione    Windows Update {patches.Count}    /    Applicazioni {apps.Count}";
+        sql.Visible = patches.Any(p => p.Sql);
+        advanced.Visible = apps.Any(r => r.App.Advanced);
+        adoption.Visible = apps.Any(r => r.Offer.Action == PackageAction.Adopt);
+        missing.Visible = apps.Any(r => r.Offer.AllowMissing);
         Toggle();
     }
 
@@ -118,20 +136,20 @@ internal sealed class MaintenancePlan
         if (!authorize)
         {
             var preview = await window.Service.InspectPlanAsync(draft);
-            Dialogs.Review(window, "Maintenance preview", Summary.Session(preview));
+            Dialogs.Review(window, "Anteprima intervento", Summary.Session(preview));
             return;
         }
         var licenses = draft.Updates.Where(p => !string.IsNullOrEmpty(p.License)).GroupBy(p => p.LicenseHash).ToList();
         foreach (var license in licenses)
         {
             string appliesTo = string.Join("\n", license.Select(p => p.Title));
-            if (!Dialogs.Review(window, "Windows license terms", appliesTo + "\n\n" + license.First().License,
-                "Accept for selected updates")) return;
+            if (!Dialogs.Review(window, "Condizioni di licenza di Windows", appliesTo + "\n\n" + license.First().License,
+                "Accetta per gli aggiornamenti selezionati")) return;
         }
         draft.LicenseApproved = licenses.Count > 0;
         var approved = await window.Service.PreviewAsync(draft);
-        string action = approved.Deferred ? "Schedule maintenance" : "Install now without restart";
-        if (!Dialogs.Review(window, "Authorize changes to this server", Summary.Session(approved), action)) return;
+        string action = approved.Deferred ? "Pianifica intervento" : "Installa ora senza riavviare";
+        if (!Dialogs.Review(window, "Autorizza le modifiche a questo server", Summary.Session(approved), action)) return;
         var submitted = await window.Service.SubmitAsync(approved);
         window.Selection.Clear();
         await window.Sessions.Open(submitted.Id);

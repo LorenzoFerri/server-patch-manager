@@ -99,7 +99,7 @@ internal static class ChocolateyTests
         var result = new ChocolateyPackages(cli, new Inventory(), _ => false)
             .ApplyAsync(change, root, step => phases.Add(step.Stage)).GetAwaiter().GetResult();
         Check.True(result.Success && result.Restart && !result.RequiredReview, "3010 confirmed in both inventories");
-        Check.True(phases.SequenceEqual(new[] { "Chocolatey", "Verify" }), "Report execution and verification separately");
+        Check.True(phases.SequenceEqual(new[] { "Chocolatey", "Verifica" }), "Report execution and verification separately");
         Check.True(cli.Calls.Select(a => a[0]).SequenceEqual(new[] { "list", "upgrade", "list" }), "Check before and after");
         var args = cli.Calls[1];
         Check.True(args[1] == Id && args.Contains("--version=124.0.0") && args.Contains("--source=" + root)

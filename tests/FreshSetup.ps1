@@ -8,21 +8,24 @@ if ($env:SPM_DISPOSABLE_OFFLINE -ne '1' -or $build -ne '20348' -or
 if ([Environment]::GetEnvironmentVariable('ChocolateyInstall', 'Machine')) {
     throw 'Use a clean image without Chocolatey.'
 }
-$installer = 'C:\Payload\ServerPatchManager-Setup.exe'
-$result = Start-Process $installer -ArgumentList '/S' -Wait -PassThru
-if ($result.ExitCode -ne 0) {
-    throw "Offline setup failed, exit code $($result.ExitCode)."
+& 'C:\Payload\Portable.ps1' -Executable 'C:\Payload\ServerPatchManager.exe'
+if ([Environment]::GetEnvironmentVariable('ChocolateyInstall', 'Machine')) { throw 'Launcher installed Chocolatey.' }
+Write-Host 'Disconnected portable launch without Chocolatey passed.'
+
+# Separate regression test for existing Chocolatey users. No MSI is included in the launcher.
+$installer = 'C:\Payload\choco.msi'
+if ((Get-FileHash $installer).Hash -ne '83B15FE36450086FAC6A33858C3319BE858962D1B2A9701150C3B72BE1A4B0BE') {
+    throw 'Unexpected Chocolatey MSI digest.'
 }
+$result = Start-Process "$env:SystemRoot\System32\msiexec.exe" -ArgumentList "/i $installer /qn /norestart" -Wait -PassThru
+if ($result.ExitCode -ne 0) { throw "Test dependency failed with code $($result.ExitCode)." }
 $root = [Environment]::GetEnvironmentVariable('ChocolateyInstall', 'Machine')
 $version = & "$root\bin\choco.exe" --version
-if ($LASTEXITCODE -ne 0 -or $version -ne '2.8.0') { throw 'Bundled CLI not ready.' }
-if (!(Test-Path "$env:ProgramFiles\Server Patch Manager\ServerPatch.exe")) { throw 'Missing application.' }
-Write-Host "Fresh offline install passed on build $([Environment]::OSVersion.Version). Chocolatey $version."
-
-# Exercise the installed assemblies and CLI with two locally built, script-free packages.
+if ($LASTEXITCODE -ne 0 -or $version -ne '2.8.0') { throw 'Test CLI not ready.' }
+# Exercise the application assemblies and CLI with two locally built, script-free packages.
 $work = New-Item -ItemType Directory -Path (Join-Path $env:TEMP ('spm-lab-' + [Guid]::NewGuid().ToString('N')))
 $feed = New-Item -ItemType Directory -Path (Join-Path $work.FullName 'feed')
-$application = "$env:ProgramFiles\Server Patch Manager"
+$application = 'C:\Payload'
 Copy-Item 'C:\Payload\ServerPatch.Tests.exe', 'C:\Payload\ServerPatch.Tests.exe.config' $work.FullName
 Copy-Item "$application\ServerPatch.Core.dll", "$application\ServerPatch.Windows.dll" $work.FullName
 $env:ChocolateyInstall = $root

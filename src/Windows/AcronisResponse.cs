@@ -89,11 +89,11 @@ internal sealed class AcronisResponse
                                       error is FormatException || error is ArgumentException)
         {
             // The serializer's exception may include fragments of a customer's response.
-            throw new InvalidDataException("Invalid Acronis resource status JSON.");
+            throw new InvalidDataException("Il documento JSON sullo stato delle risorse Acronis non è valido.");
         }
 
         if (page?.Items == null || page.Paging?.Cursors == null)
-            throw new InvalidDataException("Incomplete Acronis resource status response.");
+            throw new InvalidDataException("La risposta di Acronis sullo stato delle risorse è incompleta.");
         return page;
     }
 }

@@ -37,7 +37,7 @@ internal static class WindowsUpdateJob
         Action<int, int> progress)
     {
         if (limit <= TimeSpan.Zero)
-            throw new TimeoutException($"No time remains to start {operation}.");
+            throw new TimeoutException($"Tempo esaurito prima dell’avvio dell’operazione «{operation}».");
 
         var observerLock = new object();
         var completed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -55,7 +55,7 @@ internal static class WindowsUpdateJob
             catch (Exception ex)
             {
                 // An observer error must never cross the COM callback boundary.
-                Trace.TraceWarning("WUA progress could not be reported: {0}", ex.Message);
+                Trace.TraceWarning("Impossibile comunicare lo stato di avanzamento dell’agente di Windows Update. {0}", ex.Message);
             }
         });
 
@@ -74,7 +74,7 @@ internal static class WindowsUpdateJob
             {
                 result.ContinueWith(t => Trace.TraceError("{0}", t.Exception),
                     CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
-                throw new TimeoutException($"{operation} exceeded its deadline. Check Windows Update before continuing. The job may still be running.");
+                throw new TimeoutException($"Tempo massimo superato per l’operazione «{operation}». Verificare Windows Update prima di continuare. L’operazione potrebbe essere ancora in corso.");
             }
             return result.GetAwaiter().GetResult();
         }

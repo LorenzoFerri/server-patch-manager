@@ -37,11 +37,11 @@ internal static class HostSessions
     private static IEnumerable<SessionInfo> Enumerate()
     {
         if (!WTSEnumerateSessionsW(IntPtr.Zero, 0, 1, out var data, out var count))
-            throw new Win32Exception(Marshal.GetLastWin32Error(), "Could not enumerate interactive sessions.");
+            throw new Win32Exception(Marshal.GetLastWin32Error(), "Impossibile elencare le sessioni interattive.");
         try
         {
             if (data == IntPtr.Zero || count < 1)
-                throw new InvalidDataException("Windows returned an empty session table.");
+                throw new InvalidDataException("Windows ha restituito una tabella delle sessioni vuota.");
 
             int size = Marshal.SizeOf<SessionInfo>();
             for (int i = 0; i < count; i++)
@@ -56,14 +56,14 @@ internal static class HostSessions
     private static int Query(int id, Field field)
     {
         if (!WTSQuerySessionInformationW(IntPtr.Zero, id, field, out var data, out var bytes))
-            throw new Win32Exception(Marshal.GetLastWin32Error(), $"Could not query WTS {field}.");
+            throw new Win32Exception(Marshal.GetLastWin32Error(), $"Impossibile leggere il campo WTS {field}.");
         try { return Decode(field, data, bytes); }
         finally { if (data != IntPtr.Zero) WTSFreeMemory(data); }
     }
 
     internal static int Decode(Field field, IntPtr data, int bytes)
     {
-        if (data == IntPtr.Zero) throw new InvalidDataException($"No WTS data for {field}.");
+        if (data == IntPtr.Zero) throw new InvalidDataException($"Dati WTS assenti per il campo {field}.");
         // Test for a nonempty, terminated UTF-16 name without retaining account names.
         return field switch
         {
@@ -71,7 +71,7 @@ internal static class HostSessions
                 Marshal.ReadInt16(data) == 0 ? 0 : 1,
             Field.ClientProtocolType when bytes == 2 => (ushort)Marshal.ReadInt16(data),
             Field.ConnectState when bytes == 4 => Marshal.ReadInt32(data),
-            _ => throw new InvalidDataException($"Invalid WTS data for {field}.")
+            _ => throw new InvalidDataException($"Dati WTS non validi per il campo {field}.")
         };
     }
 
@@ -88,12 +88,12 @@ internal static class HostSessions
             // Session zero is reserved for services on every supported system.
             if (row.SessionId == 0 || row.State == Listen) continue;
             if (row.SessionId < 0 || row.State is < 0 or > 9)
-                throw new InvalidDataException("Unrecognized WTS session.");
+                throw new InvalidDataException("Sessione WTS non riconosciuta.");
 
             if (query(row.SessionId, Field.UserName) == 0)
             {
                 if (row.State is 0 or Disconnected)
-                    throw new InvalidDataException("A signed-in session has no identifiable user.");
+                    throw new InvalidDataException("Impossibile identificare l’utente di una sessione autenticata.");
                 continue;
             }
             // Only a confirmed RDP session that is still disconnected can use the exception.

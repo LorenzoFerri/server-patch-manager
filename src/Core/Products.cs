@@ -139,7 +139,7 @@ public static class Products
             foreach (var pair in mappings)
             {
                 if (!Input.PackageId(pair.Key) || !Input.PackageId(pair.Value))
-                    throw new ArgumentException("Invalid package mapping.");
+                    throw new ArgumentException("Associazione del pacchetto non valida.");
                 aliases.Add(pair.Key, pair.Value);
             }
 
@@ -168,17 +168,17 @@ public static class Products
             bool mapped = aliases.TryGetValue(variant.Key, out var target);
             if (!mapped && locale != "" && locale != "it" && locale != "en-US") continue;
             if (mapped && target.StartsWith("spm.", StringComparison.OrdinalIgnoreCase) && !Id.Equals(target, variant.Key))
-                throw new ArgumentException("A package mapping cannot redirect to another reserved variant.");
+                throw new ArgumentException("Non puoi associare un pacchetto a un’altra variante riservata.");
             if (mapped && Profiles.Any(p => Id.Equals(target, p.Upstream)) && !Id.Equals(target, profile.Upstream))
-                throw new ArgumentException("A package mapping cannot select another product's upstream ID.");
+                throw new ArgumentException("Non puoi usare l’ID di origine di un altro prodotto per questa associazione.");
             variant.PackageId = mapped ? target : variant.Key;
             if (!used.Add(variant.PackageId))
-                throw new ArgumentException("A package cannot target multiple product variants.");
+                throw new ArgumentException("Un pacchetto può essere associato a una sola variante del prodotto.");
             catalog.Add(variant);
         }
 
         if (aliases.Keys.Except(catalog.Select(v => v.Key), Id).Any())
-            throw new ArgumentException("Unknown product variant in package mappings.");
+            throw new ArgumentException("Le associazioni dei pacchetti contengono una variante di prodotto sconosciuta.");
         return catalog;
     }
 
@@ -191,14 +191,14 @@ public static class Products
         item.LocalOnly = item.Advanced = false;
         if (item.PerUser)
         {
-            item.Note = "Current user only. Machine updates are disabled.";
+            item.Note = "Installazione per il solo utente corrente. Aggiornamento per tutti gli utenti disabilitato.";
             return;
         }
         var names = Profiles.Where(p => p.Publisher.Split('|').Contains(item.Publisher, Id)
             && p.Name.IsMatch(item.Name)).ToList();
         if (names.Count == 0)
         {
-            item.Note = "Inventory only. No approved product and publisher match.";
+            item.Note = "Solo inventario. Nessuna corrispondenza approvata per prodotto e produttore.";
             return;
         }
 
@@ -213,19 +213,19 @@ public static class Products
         if ((arch != "x64" && arch != "x86") || (x86 && arch != "x86") || (x64 && arch != "x64"))
         {
             item.Architecture = "unknown";
-            item.Note = "Conflicting or unsupported architecture.";
+            item.Note = "Le informazioni sull’architettura sono in conflitto o l’architettura non è supportata.";
             return;
         }
         item.Architecture = arch;
         var profile = names.SingleOrDefault(p => p.Architecture == "" || p.Architecture == arch);
         if (profile == null || (profile.Product == "googlechrome" && binaryArchitecture == ""))
         {
-            item.Note = "Architecture could not be confirmed for this product.";
+            item.Note = "Impossibile confermare l’architettura del prodotto.";
             return;
         }
         if (!SupportsVersion(profile.Product, item.Version))
         {
-            item.Note = "Unsupported installed version or release family.";
+            item.Note = "La versione installata o la famiglia di versioni non è supportata.";
             return;
         }
         item.Locale = profile.Name.Match(item.Name).Groups["language"].Value;
@@ -233,7 +233,7 @@ public static class Products
         if (!catalog.TryGetValue(VariantId(item), out var variant))
         {
             item.ProductId = "";
-            item.Note = "No approved package variant for this installation.";
+            item.Note = "Non ci sono varianti di pacchetto approvate per questa installazione.";
             return;
         }
         item.Channel = profile.Channel;
@@ -241,8 +241,8 @@ public static class Products
         item.LocalOnly = profile.Local;
         item.UpstreamId = profile.Upstream;
         item.PackageId = variant.PackageId;
-        item.Note = runtime ? "Architecture from the VC++ runtime identity." :
-            binaryArchitecture.Length > 0 ? "PE architecture verified." : "Architecture from the registry view.";
+        item.Note = runtime ? "Architettura rilevata dall’identificativo del runtime VC++." :
+            binaryArchitecture.Length > 0 ? "Architettura verificata nell’eseguibile PE." : "Architettura rilevata dal registro di Windows.";
     }
 
     public static void ExcludeDuplicates(IEnumerable<AppInfo> inventory)
@@ -254,7 +254,7 @@ public static class Products
             {
                 item.PackageId = "";
                 item.ProductId = "";
-                item.Note = "Multiple machine installations. Review manually.";
+                item.Note = "Più installazioni sul server. Verifica manualmente.";
             }
         }
     }

@@ -26,43 +26,43 @@ internal static class HostUpdates
     {
         null or 0 => false,
         1 => true,
-        _ => throw new InvalidDataException($"Invalid Windows Update policy {name}.")
+        _ => throw new InvalidDataException($"Il criterio di Windows Update {name} non è valido.")
     };
 
     public static void Read(HostSnapshot host)
     {
         var reasons = new List<string>();
-        WindowsHost.Probe(host.Issues, "Windows restart flags", () =>
+        WindowsHost.Probe(host.Issues, "Indicatori di riavvio di Windows", () =>
         {
-            if (KeyExists(ComponentRestart)) reasons.Add("Component Based Servicing");
-            if (KeyExists(AutomaticRestart)) reasons.Add("Automatic Updates");
+            if (KeyExists(ComponentRestart)) reasons.Add("Manutenzione dei componenti di Windows (CBS)");
+            if (KeyExists(AutomaticRestart)) reasons.Add("Aggiornamenti automatici");
         });
 
         WindowsHost.Probe(host.Issues, "Windows Installer", () =>
         {
             if (!KeyExists(Installer) && !InstallerExecuting()) return;
             host.Busy = true;
-            host.Notes.Add("Windows Installer is busy.");
+            host.Notes.Add("Windows Installer è occupato.");
         });
 
-        WindowsHost.Probe(host.Issues, "Windows Update Agent", () =>
+        WindowsHost.Probe(host.Issues, "Agente di Windows Update", () =>
         {
             WithCom(Create("Microsoft.Update.SystemInfo"), info =>
             {
-                if ((bool)info.RebootRequired) reasons.Add("Windows Update Agent");
+                if ((bool)info.RebootRequired) reasons.Add("Agente di Windows Update");
             });
             WithCom(Create("Microsoft.Update.Session"), session =>
                 WithCom((object)session.CreateUpdateInstaller(), installer =>
                 {
                     if (!(bool)installer.IsBusy) return;
                     host.Busy = true;
-                    host.Notes.Add("Windows Update is installing or removing updates.");
+                    host.Notes.Add("Windows Update sta installando o rimuovendo aggiornamenti.");
                 }));
         });
         host.PendingRestart = reasons.Count > 0;
-        if (host.PendingRestart) host.Notes.Add("Restart requested by " + string.Join(", ", reasons) + ".");
+        if (host.PendingRestart) host.Notes.Add("Riavvio richiesto da " + string.Join(", ", reasons) + ".");
 
-        WindowsHost.Probe(host.Issues, "Windows Update configuration", () =>
+        WindowsHost.Probe(host.Issues, "Configurazione di Windows Update", () =>
         {
             using var policy = Registry.LocalMachine.OpenSubKey(Policy);
             using var updates = policy?.OpenSubKey("AU");
@@ -70,7 +70,7 @@ internal static class HostUpdates
                 Enabled(policy, "SetComplianceDeadline") || Enabled(policy, "SetAutoRestartDeadline") ||
                 Enabled(policy, "SetComplianceDeadlineForQualityUpdates") ||
                 Enabled(policy, "SetComplianceDeadlineForFeatureUpdates");
-            if (host.ForcedRestart) host.Notes.Add("An automatic restart or deadline policy is enabled.");
+            if (host.ForcedRestart) host.Notes.Add("È attivo un criterio che prevede il riavvio automatico o impone una scadenza.");
 
             string source = DefaultServiceId();
             if (Enabled(updates, "UseWUServer"))
@@ -83,7 +83,7 @@ internal static class HostUpdates
     {
         if (!Uri.TryCreate(value, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https") ||
             uri.UserInfo != "" || uri.Query != "" || uri.Fragment != "")
-            throw new InvalidDataException("The WSUS address is missing or ambiguous.");
+            throw new InvalidDataException("Indirizzo WSUS mancante o ambiguo.");
         return uri.AbsoluteUri;
     }
 
@@ -130,11 +130,11 @@ internal static class HostUpdates
                     {
                         if (!(bool)service.IsDefaultAUService) return;
                         if (source != null)
-                            throw new InvalidOperationException("Multiple automatic update services are selected.");
+                            throw new InvalidOperationException("Sono stati selezionati più servizi per gli aggiornamenti automatici.");
                         source = Guid.Parse((string)service.ServiceID).ToString("D");
                     });
                 }
             }));
-        return source ?? throw new InvalidOperationException("No default automatic update service is registered.");
+        return source ?? throw new InvalidOperationException("Nessun servizio predefinito registrato per gli aggiornamenti automatici.");
     }
 }

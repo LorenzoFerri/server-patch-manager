@@ -1,9 +1,33 @@
 using System;
 using System.Globalization;
+using System.Linq;
 using System.Text;
 using ServerPatch.Core;
+using static ServerPatch.Core.DisplayText;
 
 namespace ServerPatch.Desktop;
+
+// The underlying policy values and product identifiers must survive review unchanged.
+internal static class Italian
+{
+    public static string RuleActionName(RuleAction action) => action switch
+    {
+        RuleAction.Confirm => "Conferma versione",
+        RuleAction.Suspend => "Sospendi versione",
+        RuleAction.Resume => "Riprendi aggiornamenti",
+        _ => throw new ArgumentOutOfRangeException(nameof(action), "Azione non riconosciuta.")
+    };
+
+    public static string Category(string category) =>
+        string.Join(", ", (category ?? "").Split(new[] { ", " }, StringSplitOptions.None).Select(value => value switch
+        {
+            "Security" => "Sicurezza",
+            "Critical" => "Aggiornamento critico",
+            "Definitions" => "Definizioni",
+            "Unsupported" => "Categoria non supportata",
+            _ => value
+        }));
+}
 
 internal static class Summary
 {
@@ -19,54 +43,56 @@ internal static class Summary
     }
 
     public static string Guest(Guest guest) =>
-        $"{guest.Name}    {guest.Detail}    State {guest.State}    Health {guest.Health}    Operations [{string.Join(", ", guest.OperationalStatus)}]";
+        $"{guest.Name}    {guest.Detail}    Stato {guest.State}    Integrità {guest.Health}    Operazioni [{string.Join(", ", guest.OperationalStatus)}]";
 
     public static string Patch(Patch item) =>
-        $"{item.Title}   {item.Kb}   {item.Category}\n{item.Id}  rev {item.Revision}    SQL {item.Sql}    Exclusive {item.Exclusive}";
+        $"{item.Title}   {item.Kb}   {Italian.Category(item.Category)}\n{item.Id}  rev. {item.Revision}    SQL {YesNo(item.Sql)}    Installazione separata {YesNo(item.Exclusive)}";
 
     public static string Change(AppChange item) =>
-        $"{item.Action}   {item.Before.Name}    {item.Before.Architecture}   {item.Before.Locale}\n" +
+        $"{ActionName(item.Action)}   {item.Before.Name}    {item.Before.Architecture}   {item.Before.Locale}\n" +
         $"{item.Target.Id}    {item.Before.Version} → {item.Target.Version}    {item.Target.Hash}\n" +
-        (item.AllowMissing ? "Previous installer unavailable\n" : "");
+        (item.Action == PackageAction.Online ? $"Indirizzo di download    {item.Target.Source}\n" : "") +
+        (item.AllowMissing ? "Programma di installazione precedente non disponibile\n" : "");
 
     public static string Session(Job job)
     {
         var b = new StringBuilder();
         b.AppendLine($"{job.Host}    {job.Baseline.OS}    {job.Baseline.Zone}");
-        b.AppendLine($"{job.Id}    {job.Phase}    {job.Status}");
+        b.AppendLine($"{job.Id}    {PhaseName(job.Phase)}    {job.Status}");
         if (job.StartedUtc > 0)
-            b.AppendLine($"Started    {When(job.StartedUtc)}    Finished    {When(job.EndedUtc)}    Elapsed    {Elapsed(job)}");
-        if (!string.IsNullOrEmpty(job.ReportPath)) b.AppendLine("Report    " + job.ReportPath);
-        b.AppendLine($"Window    {When(job.StartUtc)}   →   {When(job.EndUtc)}");
-        b.AppendLine($"Restart    {(job.RestartUtc == 0 ? "Disabled" : (job.EarlyRestart ? "Up to " : "") + When(job.RestartUtc))}");
-        b.AppendLine($"Restart needed    {job.RestartNeeded}     Final checks    {job.Checked}     Review needed    {job.NeedsReview}");
-        b.AppendLine($"Backup checked by operator    {job.BackupConfirmed}");
+            b.AppendLine($"Inizio    {When(job.StartedUtc)}    Fine    {When(job.EndedUtc)}    Durata    {Elapsed(job)}");
+        if (!string.IsNullOrEmpty(job.ReportPath)) b.AppendLine("Rapporto    " + job.ReportPath);
+        b.AppendLine($"Intervento previsto    {When(job.StartUtc)}   →   {When(job.EndUtc)}");
+        b.AppendLine($"Riavvio    {(job.RestartUtc == 0 ? "Non autorizzato" : (job.EarlyRestart ? "Entro il " : "") + When(job.RestartUtc))}");
+        b.AppendLine($"Riavvio necessario    {YesNo(job.RestartNeeded)}    Verifiche finali eseguite    {YesNo(job.Checked)}    Da esaminare    {YesNo(job.NeedsReview)}");
+        b.AppendLine($"Backup verificato dall’operatore    {YesNo(job.BackupConfirmed)}");
         if (job.Backup != null) b.AppendLine(job.Backup.Summary);
-        b.AppendLine($"Applications    {job.Apps.Count}    Windows updates    {job.Updates.Count}    Results    {job.Results.Count}");
-        foreach (var warning in job.Warnings) b.AppendLine("Warning    " + warning);
+        b.AppendLine($"Applicazioni    {job.Apps.Count}    Aggiornamenti Windows    {job.Updates.Count}    Risultati    {job.Results.Count}");
+        foreach (var warning in job.Warnings) b.AppendLine("Avviso    " + warning);
         foreach (var result in job.Results)
-            b.AppendLine($"{result.Name}   {result.Version}   {(result.Success ? "Success" : "Failed")}    {result.Code}    {result.Message}");
+            b.AppendLine($"{result.Name}   {result.Version}   {(result.Success ? "Riuscito" : "Non riuscito")}    {result.Code}    {result.Message}");
 
         if (job.Apps.Count != 0)
         {
-            b.AppendLine($"\nArchive    {job.FeedPath}\nSHA-256    {job.FeedHash}");
+            if (!string.IsNullOrEmpty(job.FeedPath))
+                b.AppendLine($"\nArchivio    {job.FeedPath}\nSHA-256    {job.FeedHash}");
             foreach (var item in job.Apps) b.AppendLine(Change(item));
         }
         if (job.Updates.Count != 0)
         {
-            b.AppendLine("\nWindows source    " + job.Baseline.Source);
+            b.AppendLine("\nOrigine aggiornamenti Windows    " + job.Baseline.Source);
             foreach (var patch in job.Updates) b.AppendLine(Patch(patch));
         }
-        b.AppendLine($"\nAuthorizations    SQL {job.SqlApproved}    Licenses {job.LicenseApproved}    Advanced {job.AdvancedApproved}");
-        b.AppendLine($"Adoption {job.AllowAdoption}    Previous package optional {job.AllowMissing}    Disconnected RDP {job.AllowDisconnected}");
+        b.AppendLine($"\nAutorizzazioni    SQL {YesNo(job.SqlApproved)}    Licenze accettate {YesNo(job.LicenseApproved)}    Modifiche avanzate {YesNo(job.AdvancedApproved)}");
+        b.AppendLine($"Passaggio a Chocolatey {YesNo(job.AllowAdoption)}    Pacchetti precedenti facoltativi {YesNo(job.AllowMissing)}    Sessioni RDP disconnesse ammesse {YesNo(job.AllowDisconnected)}");
         if (job.AllowHyperV)
         {
-            b.AppendLine($"Hyper-V    Host restart {job.AllowHyperVRestart}    Active guest exception {job.AllowRunningGuests}");
+            b.AppendLine($"Hyper-V    Riavvio host {YesNo(job.AllowHyperVRestart)}    Macchine virtuali attive ammesse {YesNo(job.AllowRunningGuests)}");
             foreach (var guest in job.Baseline.Guests) b.AppendLine(Guest(guest));
         }
         if (job.AllowDomainRestart)
-            b.AppendLine($"Domain restart    {job.Domain}    Single controller {job.AllowSingleDomain}\n" +
-                $"Partner    {job.Partner}    PDC    {job.Pdc}    Coordinate {job.CoordinateDomain}");
+            b.AppendLine($"Riavvio controller di dominio    {job.Domain}    Interruzione del servizio su controller unico ammessa {YesNo(job.AllowSingleDomain)}\n" +
+                $"Partner    {job.Partner}    PDC    {job.Pdc}    Coordinamento {YesNo(job.CoordinateDomain)}");
         return b.ToString();
     }
 }

@@ -32,19 +32,19 @@ public sealed class SessionLogs : ISessionLogs, IEventDetails
 
     public string Read(Job job, bool cbs, bool errorsOnly)
     {
-        if (!cbs) return Tail(JobLines(job, errorsOnly), "No matching session entries.");
+        if (!cbs) return Tail(JobLines(job, errorsOnly), "Nessuna voce della sessione corrisponde ai filtri.");
 
         long end = job.EndedUtc == 0 ? clock.UtcNow : job.EndedUtc;
-        if (job.StartedUtc <= 0 || end < job.StartedUtc) return "No session time window is available.";
+        if (job.StartedUtc <= 0 || end < job.StartedUtc) return "Intervallo della sessione non disponibile.";
         if (job.Baseline.Zone.Length > 0 && job.Baseline.Zone != zone.Id)
-            return "The time zone changed since this session. CBS timestamps cannot be matched reliably.";
+            return "Il fuso orario è cambiato dopo la sessione. Non è possibile associare con certezza gli orari del registro CBS.";
         try
         {
-            return Tail(CbsLines(job.StartedUtc, end, errorsOnly), "No matching entries in the last 256 KiB of CBS.log.");
+            return Tail(CbsLines(job.StartedUtc, end, errorsOnly), "Nessuna voce corrispondente negli ultimi 256 KiB di CBS.log.");
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or SecurityException)
         {
-            return "CBS.log is unavailable. Check access to the current servicing log.";
+            return "CBS.log non disponibile. Verifica le autorizzazioni di accesso al registro di manutenzione.";
         }
     }
 
@@ -66,13 +66,13 @@ public sealed class SessionLogs : ISessionLogs, IEventDetails
         foreach (var item in job.Results)
         {
             if (errorsOnly && item.Success && !item.RequiredReview) continue;
-            string status = !item.Success ? "Failed" : item.RequiredReview ? "Review" : "Succeeded";
-            string restart = item.Restart ? " Restart required." : "";
+            string status = !item.Success ? "Operazione non riuscita" : item.RequiredReview ? "Da verificare" : "Operazione riuscita";
+            string restart = item.Restart ? " Riavvio necessario." : "";
             yield return $"{status}  {item.Name} {item.Version} ({item.Id})  {item.Code} {item.Message}{restart}";
         }
-        foreach (var warning in job.Warnings) yield return "Warning  " + warning;
+        foreach (var warning in job.Warnings) yield return "Avviso  " + warning;
         if (!errorsOnly || job.Phase is Phase.Failed or Phase.ReviewRequired or Phase.Warnings)
-            yield return $"{job.Phase}  {job.Status}";
+            yield return $"{DisplayText.PhaseName(job.Phase)}  {job.Status}";
     }
 
     // CBS stamps have second precision and use the host's wall clock.
@@ -102,7 +102,7 @@ public sealed class SessionLogs : ISessionLogs, IEventDetails
             }
             if (zone.IsAmbiguousTime(local))
             {
-                if (zone.GetAmbiguousTimeOffsets(local).Any(Inside)) yield return "[Ambiguous local time] " + line;
+                if (zone.GetAmbiguousTimeOffsets(local).Any(Inside)) yield return "[Ora locale ambigua] " + line;
             }
             else if (Inside(zone.GetUtcOffset(local))) yield return line;
         }
@@ -111,19 +111,19 @@ public sealed class SessionLogs : ISessionLogs, IEventDetails
     string IEventDetails.Explain(UpdateEvent item) => Explain(item);
 
     public static string Explain(UpdateEvent item) => Explain(item, query =>
-        Environment.OSVersion.Platform == PlatformID.Win32NT ? SystemEvents(query) : "System event log unavailable.");
+        Environment.OSVersion.Platform == PlatformID.Win32NT ? SystemEvents(query) : "Registro eventi di sistema non disponibile.");
 
     internal static string Explain(UpdateEvent item, Func<string, string> readEvents)
     {
         var lines = new List<string>
         {
-            item.Title, FormattableString.Invariant($"{item.Id} revision {item.Revision}"),
-            $"{item.Operation}  {item.Result}  {item.Code}  {item.Client}"
+            item.Title, FormattableString.Invariant($"{item.Id} revisione {item.Revision}"),
+            $"{DisplayText.Operation(item.Operation)}  {DisplayText.Result(item.Result)}  {item.Code}  {item.Client}"
         };
         bool success = item.Result == "Succeeded";
         if (!success) lines.Add(Description(item.Code));
         if (item.LaterSuccessUtc > 0)
-            lines.Add("Later success for this update and operation: " +
+            lines.Add("La stessa operazione su questo aggiornamento è poi riuscita il " +
                 new DateTime(item.LaterSuccessUtc, DateTimeKind.Utc).ToString("u", CultureInfo.InvariantCulture));
         const long interval = 5 * TimeSpan.TicksPerMinute;
         if (item.Utc >= interval && item.Utc <= DateTime.MaxValue.Ticks - interval)
@@ -132,7 +132,7 @@ public sealed class SessionLogs : ISessionLogs, IEventDetails
             lines.Add(time.ToString("u", CultureInfo.InvariantCulture));
             if (!success)
             {
-                lines.Add("Nearby System events within five minutes. Timing alone cannot establish the cause.");
+                lines.Add("Eventi di sistema nei cinque minuti precedenti e successivi. La vicinanza temporale non dimostra un nesso causale.");
                 string from = time.AddTicks(-interval).ToString("o", CultureInfo.InvariantCulture);
                 string to = time.AddTicks(interval).ToString("o", CultureInfo.InvariantCulture);
                 lines.Add(readEvents($"*[System[TimeCreated[@SystemTime >= '{from}' and @SystemTime <= '{to}'] and " +
@@ -140,25 +140,25 @@ public sealed class SessionLogs : ISessionLogs, IEventDetails
                     "(Provider[@Name='User32'] and EventID=1074))]]"));
             }
         }
-        else lines.Add("Update timestamp unavailable.");
+        else lines.Add("Data e ora dell'aggiornamento non disponibili.");
         return string.Join(Environment.NewLine, lines);
     }
 
     private static string Description(string code) => code?.ToUpperInvariant() switch
     {
-        "0X80070005" => "Access denied. Check permissions and security policy.",
-        "0X80070070" => "Insufficient disk space. Check available storage and quotas.",
-        "0X80070643" => "Installation failed. Inspect the installer log for the underlying error.",
-        "0X80070652" => "Another installation is in progress.",
-        "0X80072EE2" => "Network request timed out. Check update source connectivity.",
-        "0X80072EE7" => "Server name resolution failed. Check DNS and proxy settings.",
-        "0X800F081F" => "Servicing source files are missing. Review CBS.log.",
-        "0X80248014" => "The update service is absent from the local Windows Update data store.",
-        "0X80240016" => "Another installation is running or a restart is required.",
-        "0X80240017" => "The update does not apply to this system.",
-        "0X8024001E" => "The update service or operating system was shutting down.",
-        "0X80240022" => "All requested updates failed. Check individual update results.",
-        _ => "No specific diagnosis for this HRESULT. Review the servicing log."
+        "0X80070005" => "Accesso negato. Verifica le autorizzazioni e i criteri di sicurezza.",
+        "0X80070070" => "Spazio su disco insufficiente. Verifica lo spazio libero e le quote.",
+        "0X80070643" => "Installazione non riuscita. Consulta il registro del programma di installazione per individuarne la causa.",
+        "0X80070652" => "È in corso un'altra installazione.",
+        "0X80072EE2" => "Tempo di attesa scaduto. Verifica la connessione all'origine degli aggiornamenti.",
+        "0X80072EE7" => "Impossibile risolvere il nome del server. Verifica le impostazioni DNS e del proxy.",
+        "0X800F081F" => "Mancano i file di origine per la manutenzione. Consulta CBS.log.",
+        "0X80248014" => "Il servizio di aggiornamento non è presente nell'archivio locale di Windows Update.",
+        "0X80240016" => "È in corso un'altra installazione oppure è necessario un riavvio.",
+        "0X80240017" => "L'aggiornamento non è applicabile a questo sistema.",
+        "0X8024001E" => "Il servizio di aggiornamento o il sistema operativo era in fase di arresto.",
+        "0X80240022" => "Nessuno degli aggiornamenti richiesti è riuscito. Controlla i singoli risultati.",
+        _ => "Nessuna diagnosi specifica per questo codice HRESULT. Consulta il registro di manutenzione."
     };
 
     private static string SystemEvents(string query)
@@ -173,13 +173,13 @@ public sealed class SessionLogs : ISessionLogs, IEventDetails
                 using var entry = reader.ReadEvent();
                 if (entry == null) break;
                 var utc = entry.TimeCreated?.ToUniversalTime();
-                lines.Add(FormattableString.Invariant($"{utc:u}  {entry.ProviderName}  ID {entry.Id}  Level {entry.Level}"));
+                lines.Add(FormattableString.Invariant($"{utc:u}  {entry.ProviderName}  ID {entry.Id}  Livello {entry.Level}"));
             }
-            return lines.Count == 0 ? "No matching System events." : string.Join(Environment.NewLine, lines);
+            return lines.Count == 0 ? "Nessun evento di sistema corrispondente." : string.Join(Environment.NewLine, lines);
         }
         catch (Exception e) when (e is EventLogException or UnauthorizedAccessException or SecurityException or NotSupportedException)
         {
-            return "System event log unavailable.";
+            return "Registro eventi di sistema non disponibile.";
         }
     }
 }

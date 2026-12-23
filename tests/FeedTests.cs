@@ -145,7 +145,7 @@ internal static class FeedTests
         using var cancel = new CancellationTokenSource();
         Check.Throws<OperationCanceledException>(() => Run(download, p =>
         {
-            if (p.Stage == "Copy") cancel.Cancel();
+            if (p.Stage == "Copia") cancel.Cancel();
         }, cancel.Token), "Cancellation before publication leaves the live feed unchanged");
         Check.Equal(digest, feed.Current("").Hash, "Keep the previous feed after cancellation");
         var collected = Run(download);

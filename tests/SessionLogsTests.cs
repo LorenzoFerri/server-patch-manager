@@ -29,7 +29,7 @@ internal static class SessionLogsTests
             CheckCbs(path, logs, clock);
             CheckIncident(clock);
             File.Delete(path);
-            Check.True(logs.Read(new Job { StartedUtc = clock.UtcNow }, true, true).Contains("unavailable"),
+            Check.True(logs.Read(new Job { StartedUtc = clock.UtcNow }, true, true).Contains("non disponibile"),
                 "CBS file may be missing");
         }
         finally
@@ -48,7 +48,7 @@ internal static class SessionLogsTests
         job.Results.Add(new ItemResult { Name = "Broken", Code = "0x80070070", Message = "Disk full" });
         job.Warnings.Add("Warning details");
         string all = logs.Read(job, false, false);
-        Check.True(all.Contains("first second") && all.Contains("Good") && all.Contains("Restart required"), "Job log");
+        Check.True(all.Contains("first second") && all.Contains("Good") && all.Contains("Riavvio necessario"), "Job log");
         string failures = logs.Read(job, false, true);
         Check.True(!failures.Contains("Good") && !failures.Contains("first"), "Structured error filter");
         Check.True(failures.Contains("Inspect") && failures.Contains("Warning details"), "Review and warning details");
@@ -63,7 +63,7 @@ internal static class SessionLogsTests
     private static void CheckCbs(string path, SessionLogs logs, Clock clock)
     {
         var job = new Job();
-        Check.True(logs.Read(job, true, false).Contains("No session"), "No CBS attribution before start");
+        Check.True(logs.Read(job, true, false).Contains("Intervallo della sessione"), "No CBS attribution before start");
         job.StartedUtc = clock.UtcNow - TimeSpan.FromSeconds(2).Ticks + 1;
         job.EndedUtc = clock.UtcNow - TimeSpan.FromSeconds(1).Ticks;
         File.WriteAllLines(path, new[]
@@ -90,26 +90,28 @@ internal static class SessionLogsTests
         string live = logs.Read(job, true, true);
         Check.True(live.Contains("current") && !live.Contains("future"), "Clock bounds an open window");
         job.Baseline.Zone = "Other";
-        Check.True(logs.Read(job, true, false).Contains("time zone changed"), "Reject changed CBS time zone");
+        Check.True(logs.Read(job, true, false).Contains("fuso orario è cambiato"), "Reject changed CBS time zone");
     }
 
     private static void CheckIncident(Clock clock)
     {
-        var evt = new UpdateEvent { Result = "Failed", Code = "0x800f081f", Utc = clock.UtcNow, Revision = 6 };
+        var evt = new UpdateEvent { Operation = "Install", Result = "Failed", Code = "0x800f081f", Utc = clock.UtcNow, Revision = 6 };
         string query = "";
         var explanation = SessionLogs.Explain(evt, filter => { query = filter; return "sample event"; });
-        Check.True(explanation.Contains("source files") && explanation.Contains("sample event"), "HRESULT and event details");
+        Check.True(explanation.Contains("Installazione  Non riuscita") && evt.Result == "Failed" && evt.Operation == "Install",
+            "Translate operation and result only for display");
+        Check.True(explanation.Contains("file di origine") && explanation.Contains("sample event"), "HRESULT and event details");
         Check.True(query.Contains("2025-01-01T00:57:03.0000000Z") && query.Contains("2025-01-01T01:07:03.0000000Z"),
             "Invariant System event interval");
         evt.Result = "Succeeded";
         string success = SessionLogs.Explain(evt, _ => throw new Exception("Unexpected event lookup"));
-        Check.True(success.Contains("revision 6") && !success.Contains("source files"), "No failure analysis after success");
+        Check.True(success.Contains("revisione 6") && !success.Contains("file di origine"), "No failure analysis after success");
         evt.Result = "Succeeded with errors";
         evt.Code = "0xFFFFFFFF";
         var partial = SessionLogs.Explain(evt, _ => "sample event");
-        Check.True(partial.Contains("No specific diagnosis") && partial.Contains("sample event"), "Partial update result");
+        Check.True(partial.Contains("Nessuna diagnosi specifica") && partial.Contains("sample event"), "Partial update result");
         evt.Utc = 0;
-        Check.True(SessionLogs.Explain(evt, _ => throw new Exception("No timestamp")).Contains("timestamp unavailable"),
+        Check.True(SessionLogs.Explain(evt, _ => throw new Exception("No timestamp")).Contains("Data e ora dell'aggiornamento non disponibili"),
             "Unknown time skips event query");
     }
 }

@@ -58,7 +58,7 @@ jobs:
           $env:SERVERPATCH_PREVIEW = Join-Path $PWD 'server-preview.png'
           & .\tests\DesktopSmoke\bin\Release\net462\ServerPatch.DesktopSmoke.exe
           if ($LASTEXITCODE -ne 0) { throw 'Desktop checks failed' }
-      - name: Build offline setup on the disposable Windows runner
+      - name: Build the portable application on the disposable Windows runner
         shell: pwsh
         run: |
           $installer = Join-Path $env:RUNNER_TEMP 'nsis-3.13-setup.exe'
@@ -76,42 +76,40 @@ jobs:
           if ($result.ExitCode -ne 0) { throw "Incorrect runtime selection on build $($result.ExitCode)" }
           Write-Host 'Setup prerequisite decisions passed for all build profiles.'
           & .\installer\Build-Setup.ps1 -Compiler "$compiler\Bin\makensis.exe"
-      - name: Install twice with existing prerequisites and verify shortcuts
+      - name: Verify portable launch, cleanup and the existing Chocolatey installation
         shell: pwsh
         run: |
-          $ErrorActionPreference = 'Stop'
           $choco = [Environment]::GetEnvironmentVariable('ChocolateyInstall', 'Machine')
           $before = (Get-FileHash "$choco\bin\choco.exe").Hash
-          foreach ($action in 'install', 'repair') {
-            $setup = Start-Process .\artifacts\ServerPatchManager-Setup.exe -ArgumentList '/S' -Wait -PassThru
-            if ($setup.ExitCode -ne 0) { throw "$action failed, exit code $($setup.ExitCode)" }
-            if ((Get-FileHash "$choco\bin\choco.exe").Hash -ne $before) { throw 'Changed existing Chocolatey' }
-            $root = Join-Path $env:ProgramFiles 'Server Patch Manager'
-            foreach ($name in 'ServerPatch.exe', 'ServerPatch.exe.config', 'ServerPatch.Core.dll', 'ServerPatch.Windows.dll', 'ServerPatch.Desktop.dll') {
-              if ((Get-FileHash "$root\$name").Hash -ne (Get-FileHash ".\src\App\bin\Release\net462\$name").Hash) { throw "Incorrect $name" }
-            }
-            foreach ($shortcut in 'CommonPrograms', 'CommonDesktopDirectory') {
-              if (!(Test-Path (Join-Path ([Environment]::GetFolderPath($shortcut)) 'Server Patch Manager.lnk'))) { throw "Missing $shortcut shortcut" }
-            }
-            Write-Host "Setup $action passed. Existing Chocolatey preserved."
-          }
-      - name: Install offline and upgrade a local test package in a clean Windows container
+          & .\tests\Portable.ps1 -Executable .\artifacts\ServerPatchManager.exe
+          if ((Get-FileHash "$choco\bin\choco.exe").Hash -ne $before) { throw 'Changed existing Chocolatey' }
+      - name: Test disconnected startup on a clean image and the optional Chocolatey adapter
         if: matrix.os == 'windows-2022'
         shell: pwsh
         run: |
           Start-Service -Name docker -ErrorAction Stop
-          $payload = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP\clean-setup"
-          Copy-Item .\artifacts\ServerPatchManager-Setup.exe, .\tests\FreshSetup.ps1 $payload.FullName
+          $payload = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP\clean-image"
+          Copy-Item .\artifacts\ServerPatchManager.exe, .\tests\FreshSetup.ps1, .\tests\Portable.ps1 $payload.FullName
           Copy-Item .\tests\bin\Release\net462\ServerPatch.Tests.exe, .\tests\bin\Release\net462\ServerPatch.Tests.exe.config $payload.FullName
+          Copy-Item .\src\App\bin\Release\net462\ServerPatch.Core.dll, .\src\App\bin\Release\net462\ServerPatch.Windows.dll $payload.FullName
+          Invoke-WebRequest 'https://github.com/chocolatey/choco/releases/download/2.8.0/chocolatey-2.8.0.0.msi' -OutFile "$payload\choco.msi"
           docker run --rm --network none --env SPM_DISPOSABLE_OFFLINE=1 --volume "$($payload.FullName):C:\Payload:ro" mcr.microsoft.com/windows/servercore:ltsc2022 powershell.exe -NoProfile -NonInteractive -File C:\Payload\FreshSetup.ps1
-          if ($LASTEXITCODE -ne 0) { throw 'Clean, disconnected installation failed.' }
+          if ($LASTEXITCODE -ne 0) { throw 'Disconnected startup or optional package integration failed.' }
+      - name: Upgrade an existing 7-Zip installation directly from the server with default settings
+        if: matrix.os == 'windows-2022'
+        shell: pwsh
+        run: |
+          $payload = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP\online-image"
+          Copy-Item .\tests\OnlineFixture.ps1, .\tests\bin\Release\net462\ServerPatch.Tests.exe, .\tests\bin\Release\net462\ServerPatch.Tests.exe.config $payload.FullName
+          Copy-Item .\src\App\bin\Release\net462\ServerPatch.Core.dll, .\src\App\bin\Release\net462\ServerPatch.Windows.dll $payload.FullName
+          Invoke-WebRequest 'https://github.com/ip7z/7zip/releases/download/26.05/7z2605-x64.msi' -OutFile "$payload\7z2605-x64.msi"
+          docker run --rm --env SPM_DISPOSABLE_ONLINE=1 --volume "$($payload.FullName):C:\Payload:ro" mcr.microsoft.com/windows/servercore:ltsc2022 powershell.exe -NoProfile -NonInteractive -File C:\Payload\OnlineFixture.ps1
+          if ($LASTEXITCODE -ne 0) { throw 'Online application upgrade failed.' }
       - uses: actions/upload-artifact@v7.0.2
         if: matrix.os == 'windows-2022'
         with:
           name: ServerPatch-lab
-          path: |
-            artifacts/ServerPatchManager-Setup.exe
-            artifacts/ServerPatchLegacyAudit.exe
+          path: artifacts/ServerPatchManager.exe
           if-no-files-found: error
           retention-days: 14
       - uses: actions/upload-artifact@v7.0.2
@@ -123,7 +121,7 @@ jobs:
           retention-days: 14
 
   release:
-    name: Publish the tested Windows binaries
+    name: Publish the tested portable application
     needs: windows
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
@@ -149,10 +147,8 @@ jobs:
           flags=()
           if [[ "$version" == *-* ]]; then flags+=(--prerelease); fi
           cd dist
-          setup="ServerPatchManager-$version-Setup.exe"
-          legacy="ServerPatchLegacyAudit-$version.exe"
-          mv ServerPatchManager-Setup.exe "$setup"
-          mv ServerPatchLegacyAudit.exe "$legacy"
-          sha256sum "$setup" "$legacy" > SHA256SUMS
-          gh release create "$TAG" "$setup" "$legacy" SHA256SUMS --verify-tag "${flags[@]}" \
+          setup="ServerPatchManager-$version.exe"
+          mv ServerPatchManager.exe "$setup"
+          sha256sum "$setup" > SHA256SUMS
+          gh release create "$TAG" "$setup" SHA256SUMS --verify-tag "${flags[@]}" \
             --title "Server Patch Manager $version" --notes-file ../.github/release-notes.md

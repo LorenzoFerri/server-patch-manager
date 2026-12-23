@@ -81,7 +81,7 @@ public sealed class HostReadiness : IReadiness
         {
             if (string.IsNullOrWhiteSpace(name) || name.Length > 256 || name.Contains("/") ||
                 name.Contains("\\") || name.Any(char.IsControl))
-                throw new InvalidOperationException("Invalid service name in the boot baseline.");
+                throw new InvalidOperationException("Nome di servizio non valido nell’elenco di riferimento per l’avvio.");
             if (Safety.Critical(name)) selected.Add(name);
         }
         return selected.ToArray();
@@ -100,7 +100,7 @@ public sealed class HostReadiness : IReadiness
             {
                 if (remaining > TimeSpan.Zero) missing = pending();
                 if (missing.Length == 0) return;
-                throw new TimeoutException("Services still unavailable after boot: " + string.Join(", ", missing));
+                throw new TimeoutException("Servizi ancora non disponibili dopo l’avvio · " + string.Join(", ", missing));
             }
             missing = pending();
         }
@@ -122,7 +122,7 @@ public sealed class HostReadiness : IReadiness
         {
             var handle = OpenServiceW(manager, name, ServiceQueryStatus);
             if (handle.IsInvalid)
-                throw new Win32Exception(Marshal.GetLastWin32Error(), $"Cannot open service {name}.");
+                throw new Win32Exception(Marshal.GetLastWin32Error(), $"Impossibile aprire il servizio {name}.");
             return handle;
         }
 
@@ -130,7 +130,7 @@ public sealed class HostReadiness : IReadiness
         {
             using var service = Open(name);
             if (!QueryServiceStatus(service, out var status))
-                throw new Win32Exception(Marshal.GetLastWin32Error(), $"Cannot query service {name}.");
+                throw new Win32Exception(Marshal.GetLastWin32Error(), $"Impossibile leggere lo stato del servizio {name}.");
             return status.State == Running;
         }
 
@@ -153,7 +153,7 @@ public sealed class HostReadiness : IReadiness
                     // reached RUNNING between the previous query and this call.
                     using var service = Open(name);
                     int error = NotifyServiceStatusChangeW(service, NotifyRunning | NotifyDeletePending, pin.AddrOfPinnedObject());
-                    if (error != 0) throw new Win32Exception(error, $"Cannot monitor service {name}.");
+                    if (error != 0) throw new Win32Exception(error, $"Impossibile monitorare il servizio {name}.");
 
                     while (!fired)
                     {
@@ -161,13 +161,13 @@ public sealed class HostReadiness : IReadiness
                         if (left <= TimeSpan.Zero) return false;
                         uint result = SleepEx((uint)Math.Ceiling(left.TotalMilliseconds), true);
                         if (result == 0) return false;
-                        if (result != WaitIoCompletion) throw new InvalidOperationException("Unexpected SCM wait result.");
+                        if (result != WaitIoCompletion) throw new InvalidOperationException("Esito imprevisto durante l’attesa di una notifica dal gestore dei servizi (SCM).");
                     }
 
                     if (data[0].Error != 0)
-                        throw new Win32Exception(data[0].Error, $"Notification failed for service {name}.");
+                        throw new Win32Exception(data[0].Error, $"Notifica non riuscita per il servizio {name}.");
                     if ((data[0].Triggered & NotifyDeletePending) != 0)
-                        throw new InvalidOperationException($"Service {name} is marked for deletion.");
+                        throw new InvalidOperationException($"Il servizio {name} è contrassegnato per l’eliminazione.");
                     return true;
                 }
                 finally

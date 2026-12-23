@@ -41,7 +41,7 @@ public sealed class ChocolateyPackages : IPackages
         if (string.IsNullOrWhiteSpace(source) || source.Contains(";") || source.Contains("\"") ||
             source.StartsWith(@"\\", StringComparison.Ordinal) || source.StartsWith("//", StringComparison.Ordinal) ||
             !Path.IsPathRooted(source) || !Same(Path.GetFullPath(source), source) || !Directory.Exists(source))
-            throw new InvalidOperationException("Select a single approved local Chocolatey feed folder.");
+            throw new InvalidOperationException("Seleziona una sola cartella locale approvata per l’archivio Chocolatey.");
     }
 
     public Task<List<PackageInfo>> ListAsync(string source, bool installed, string query, CancellationToken token) =>
@@ -53,7 +53,7 @@ public sealed class ChocolateyPackages : IPackages
         var args = new List<string> { installed ? "list" : "search" };
         if (!string.IsNullOrEmpty(query))
         {
-            if (!Input.PackageId(query)) throw new ArgumentException("Expected an exact package ID.");
+            if (!Input.PackageId(query)) throw new ArgumentException("Inserisci l’ID esatto del pacchetto.");
             args.Add(query);
             args.Add("--exact");
         }
@@ -61,7 +61,7 @@ public sealed class ChocolateyPackages : IPackages
         else
         {
             if (!Input.Source(source)) RequireFolder(source);
-            else if (string.IsNullOrEmpty(query)) throw new ArgumentException("Online searches require a package ID.");
+            else if (string.IsNullOrEmpty(query)) throw new ArgumentException("Per la ricerca online occorre l’ID del pacchetto.");
             args.Add("--source=" + source);
             args.Add("--all-versions");
         }
@@ -72,7 +72,7 @@ public sealed class ChocolateyPackages : IPackages
         token.ThrowIfCancellationRequested();
         if (result.ExitCode == 2 && string.IsNullOrWhiteSpace(result.Output)) return new();
         if (result.ExitCode != 0)
-            throw new InvalidOperationException($"Chocolatey {args[0]} failed with code {result.ExitCode}. Check chocolatey.log.");
+            throw new InvalidOperationException($"Il comando Chocolatey {args[0]} è terminato con il codice {result.ExitCode}. Consulta chocolatey.log.");
 
         var packages = new List<PackageInfo>();
         using var reader = new StringReader(result.Output);
@@ -83,7 +83,7 @@ public sealed class ChocolateyPackages : IPackages
             var fields = line.Split('|');
             if (fields.Length != 2 || !Input.PackageId(fields[0]) || string.IsNullOrWhiteSpace(fields[1]) ||
                 (!string.IsNullOrEmpty(query) && !Same(fields[0], query)))
-                throw new InvalidDataException("Unexpected Chocolatey package list. Check chocolatey.log.");
+                throw new InvalidDataException("L’elenco dei pacchetti restituito da Chocolatey ha un formato imprevisto. Consulta chocolatey.log.");
             // A tracked prerelease is still managed. Never present it as an adoption.
             if (!installed && !Versions.Valid(fields[1])) continue;
             packages.Add(new PackageInfo { Id = fields[0], Version = fields[1], Source = installed ? "" : source });
@@ -102,7 +102,7 @@ public sealed class ChocolateyPackages : IPackages
         if (current == null || !Same(current.ProductId, before.ProductId) ||
             !Same(current.Architecture, before.Architecture) || !Same(current.Channel, before.Channel) ||
             !Same(current.Locale, before.Locale))
-            throw new InvalidOperationException("The installed product variant could not be confirmed.");
+            throw new InvalidOperationException("Impossibile confermare la variante installata del prodotto.");
         return current;
     }
 
@@ -112,7 +112,7 @@ public sealed class ChocolateyPackages : IPackages
         // after a mapping change. Query the whole local list, then match exact IDs.
         var installed = List("", true, "", token);
         if (Products.HasOtherOwner(current, installed))
-            throw new InvalidOperationException("Another Chocolatey ID may manage this installation. Review the profile mapping.");
+            throw new InvalidOperationException("L’installazione potrebbe essere gestita con un altro ID Chocolatey. Verifica l’associazione nel profilo.");
         return installed.SingleOrDefault(p => Same(p.Id, current.PackageId));
     }
 
@@ -126,11 +126,11 @@ public sealed class ChocolateyPackages : IPackages
             !Products.SupportsVersion(before.ProductId, target.Version) || !Versions.Valid(before.Version) ||
             Versions.Compare(target.Version, before.Version) <= 0 ||
             !Same(target.FileName, $"{target.Id}.{target.Version}.nupkg"))
-            throw new InvalidOperationException("Invalid application target. Select a newer approved package for this installation.");
+            throw new InvalidOperationException("Aggiornamento non valido. Seleziona un pacchetto approvato più recente per questa installazione.");
 
         var file = FeedPackage.Read(Path.Combine(source, target.FileName));
         if (!Same(file.Id, target.Id) || !Versions.Same(file.Version, target.Version) || !Same(file.Hash, target.Hash))
-            throw new InvalidDataException("The selected package changed after approval.");
+            throw new InvalidDataException("Il pacchetto selezionato è cambiato dopo l’approvazione.");
 
         var current = Current(change);
         var managed = TrackedPackage(current, token);
@@ -141,12 +141,12 @@ public sealed class ChocolateyPackages : IPackages
             _ => false
         };
         if (!tracked)
-            throw new InvalidOperationException("Chocolatey tracking changed or disagrees with Windows. Review the installation.");
+            throw new InvalidOperationException("I dati di Chocolatey sono cambiati o non corrispondono a quelli di Windows. Verifica l’installazione.");
 
         if (!Same(current.Key, before.Key) || !Versions.Same(current.Version, before.Version) ||
             !Same(current.Installer, before.Installer) || !Same(current.Publisher, before.Publisher) ||
             current.Advanced != before.Advanced || current.LocalOnly != before.LocalOnly)
-            throw new InvalidOperationException("Application inventory changed since approval.");
+            throw new InvalidOperationException("L’inventario delle applicazioni è cambiato dopo l’approvazione.");
         token.ThrowIfCancellationRequested();
     }
 
@@ -159,7 +159,7 @@ public sealed class ChocolateyPackages : IPackages
         var before = change.Before;
         Validate(change, source, CancellationToken.None);
         var busy = Products.ProcessNames(before.ProductId).FirstOrDefault(running);
-        if (busy != null) throw new InvalidOperationException($"Close {busy} before updating {before.Name}.");
+        if (busy != null) throw new InvalidOperationException($"Chiudi {busy} prima di aggiornare {before.Name}.");
 
         var args = new List<string>
         {
@@ -182,27 +182,27 @@ public sealed class ChocolateyPackages : IPackages
                 result.RequiredReview = true;
                 result.Message = code switch
                 {
-                    350 => "Chocolatey found a pending restart.",
-                    1604 => "Installation suspended. Inspect the server before continuing.",
-                    1641 => "The installer initiated a restart. Verify the server manually.",
-                    _ => $"Chocolatey returned {code}. Check chocolatey.log before continuing."
+                    350 => "Chocolatey ha rilevato un riavvio in sospeso.",
+                    1604 => "Installazione sospesa. Controlla il server prima di continuare.",
+                    1641 => "Il programma di installazione ha richiesto il riavvio. Verifica il server manualmente.",
+                    _ => $"Chocolatey ha restituito il codice {code}. Consulta chocolatey.log prima di continuare."
                 };
                 return result;
             }
 
-            progress?.Invoke(new ProgressEvent { Stage = "Verify", Message = $"Checking Chocolatey and Windows for {before.Name}" });
+            progress?.Invoke(new ProgressEvent { Stage = "Verifica", Message = $"{before.Name} in Chocolatey e Windows" });
             var installed = Current(change);
             var package = TrackedPackage(installed, CancellationToken.None);
             if (package == null || !Versions.Same(package.Version, target.Version) ||
                 !Versions.Same(installed.Version, target.Version))
-                throw new InvalidOperationException("The installed version was not confirmed by both Chocolatey and Windows.");
+                throw new InvalidOperationException("Impossibile confermare la versione installata sia in Chocolatey sia in Windows.");
             result.Success = true;
-            result.Message = result.Restart ? "Version verified. Restart required." : "Version verified.";
+            result.Message = result.Restart ? "Versione verificata. È necessario riavviare il server." : "Versione verificata.";
         }
         catch (Exception ex)
         {
             result.RequiredReview = true;
-            result.Message = $"Application outcome requires review. {ex.Message}";
+            result.Message = $"Verifica l’esito dell’aggiornamento dell’applicazione. {ex.Message}";
         }
         return result;
     }

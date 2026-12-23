@@ -40,7 +40,7 @@ public sealed class FileStore : IStore
     internal static string JobKey(string id)
     {
         if (!Guid.TryParseExact(id, "N", out var value) || value.ToString("N") != id || value == Guid.Empty)
-            throw new InvalidDataException("A canonical, non-empty job ID is required.");
+            throw new InvalidDataException("Specifica un ID attività non vuoto nel formato previsto.");
         return id;
     }
 
@@ -54,7 +54,7 @@ public sealed class FileStore : IStore
         if (job.Id != id || !Enum.IsDefined(typeof(Phase), job.Phase) ||
             job.Baseline == null || job.Log == null || job.Results == null || job.Warnings == null ||
             job.Apps == null || job.Updates == null)
-            throw new InvalidDataException("Invalid job snapshot for " + id);
+            throw new InvalidDataException("Dati non validi per l'attività " + id);
         return job;
     }
 
@@ -88,7 +88,7 @@ public sealed class FileStore : IStore
     public Settings ImportSettings(string path)
     {
         var profile = StoreJson.Read<PortableProfile>(path, false, ProfileLimit);
-        if (profile.Schema != 1) throw new InvalidDataException("Unsupported profile version.");
+        if (profile.Schema != 1) throw new InvalidDataException("Versione del profilo non supportata.");
         var settings = ReadSettings();
         settings.ReserveGb = profile.ReserveGb;
         settings.StartHour = profile.StartHour;
@@ -174,16 +174,16 @@ internal static class StoreJson
     {
         if (machine) StoreDirectory.VerifyFile(path);
         else if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
-            throw new InvalidDataException("A profile must be a regular file.");
+            throw new InvalidDataException("Il profilo deve essere un file ordinario.");
         using var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
-        if (input.Length == 0 || input.Length > limit) throw new InvalidDataException("Invalid document length.");
-        return Serializer<T>().ReadObject(input) as T ?? throw new InvalidDataException("Empty document.");
+        if (input.Length == 0 || input.Length > limit) throw new InvalidDataException("Dimensione del documento non valida.");
+        return Serializer<T>().ReadObject(input) as T ?? throw new InvalidDataException("Documento vuoto.");
     }
 
     internal static void Write<T>(Stream output, T value, int limit = MaxBytes)
     {
         Serializer<T>().WriteObject(output, value);
-        if (output.Length > limit) throw new InvalidDataException("Document exceeds the storage limit.");
+        if (output.Length > limit) throw new InvalidDataException("Il documento supera la dimensione massima consentita.");
     }
 
     internal static void Commit(string path, Action<Stream> write) => Publish(path, write, true);
@@ -195,7 +195,7 @@ internal static class StoreJson
         string parent = Path.GetDirectoryName(target);
         StoreDirectory.CheckParents(new DirectoryInfo(parent));
         if (machine) StoreDirectory.VerifyDirectory(parent);
-        if (Directory.Exists(target)) throw new IOException("The output path is a directory.");
+        if (Directory.Exists(target)) throw new IOException("Il percorso di destinazione indica una cartella.");
         string temporary = Path.Combine(parent, Guid.NewGuid().ToString("N") + ".tmp");
         var output = machine ? StoreDirectory.CreateFile(temporary) :
             new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None);

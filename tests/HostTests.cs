@@ -145,7 +145,7 @@ internal static class HostTests
         var guest = WindowsHost.MapGuest(id, "Guest 1", 3, 5, status);
         status[1] = 0;
         Check.True(guest.OperationalStatus.SequenceEqual(new[] { 2, 32772 }), "Preserve secondary disk merge status");
-        Check.True(guest.Detail.Contains("merging disks"), "Explain an operation even on an otherwise healthy guest");
+        Check.True(guest.Detail.Contains("unione dei dischi"), "Explain an operation even on an otherwise healthy guest");
         Check.Equal(id.ToLowerInvariant(), guest.Id, "Stable guest ID");
         Check.Throws<InvalidDataException>(() => WindowsHost.MapGuest(id, "Guest", 3, 5, Array.Empty<ushort>()),
             "Do not assume a missing operational status is OK");
