@@ -26,6 +26,7 @@ internal static class OnlineUpdatesTests
         public readonly List<string> Calls = new();
         public readonly List<AppInfo> Registrations = new();
         public Action OnManifest;
+        public Func<HttpResponseMessage> ErrorResponse;
         public bool Offline, Changed;
         public List<AppInfo> Read() => Changed ? Registrations.ToList() : new() { App };
 
@@ -33,6 +34,7 @@ internal static class OnlineUpdatesTests
         {
             var uri = request.RequestUri.AbsoluteUri;
             Calls.Add(uri);
+            if (ErrorResponse != null) return Task.FromResult(ErrorResponse());
             if (Offline) throw new HttpRequestException("Simulated network loss");
             var body = uri switch
             {
@@ -98,6 +100,42 @@ internal static class OnlineUpdatesTests
         Check.Throws<InvalidOperationException>(() => online.ValidateAsync(offer, default).GetAwaiter().GetResult(),
             "Fresh inventory required before installation");
         await FreshInstall();
+        await RateLimits();
+    }
+
+    private static async Task RateLimits()
+    {
+        var web = new Catalog { Changed = true };
+        web.App.Version = "26.05";
+        web.Registrations.Add(web.App);
+        web.Registrations.Add(Products.Catalog().Single(a => a.PackageId == "spm.winmerge.x86.exe"));
+        web.Registrations.Add(Products.Catalog().Single(a => a.PackageId == "spm.putty.x86.msi"));
+        using var online = new OnlineUpdates(web, "", web, 20348, true);
+        var catalog = new ApplicationCatalog(web, online);
+        web.ErrorResponse = () =>
+        {
+            var response = new HttpResponseMessage(HttpStatusCode.Forbidden);
+            response.Headers.Add("X-RateLimit-Remaining", "0");
+            response.Headers.Add("X-RateLimit-Reset", "1893456000");
+            return response;
+        };
+        var rows = await catalog.DiscoverAsync(new Settings(), null, default);
+        Check.True(web.Calls.Count == 1 && rows.Take(2).All(r => r.LookupFailed && r.Offer == null &&
+            r.Status.Contains("01/01/2030 00:00:00 UTC")), "One blocked lookup stops the scan and preserves the reset time");
+        Check.True(!rows[2].LookupFailed && rows[2].Status.Contains("rimozione"), "Unsupported products keep their local reason");
+        web.ErrorResponse = () => new HttpResponseMessage(HttpStatusCode.Forbidden);
+        rows = await catalog.DiscoverAsync(new Settings(), null, default);
+        Check.True(web.Calls.Count == 3 && rows[0].Status.Contains("HTTP 403") && !rows[0].Status.Contains("Limite"),
+            "A new scan runs independently and an ordinary access denial is not a quota result");
+        web.ErrorResponse = () =>
+        {
+            var response = new HttpResponseMessage((HttpStatusCode)429);
+            response.Headers.Add("Retry-After", "120");
+            return response;
+        };
+        rows = await catalog.DiscoverAsync(new Settings(), null, default);
+        Check.True(web.Calls.Count == 4 && rows[1].LookupFailed && rows[1].Status.Contains("120 secondi"),
+            "Report the requested wait without automatic retries");
     }
 
     private static async Task FreshInstall()

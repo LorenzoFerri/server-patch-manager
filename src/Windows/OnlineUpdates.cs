@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Net;
@@ -63,13 +64,35 @@ public sealed class OnlineUpdates : IOnlineUpdates, IDisposable
     private static string Folder(string id) =>
         "manifests/" + char.ToLowerInvariant(id[0]) + "/" + string.Join("/", id.Split('.').Select(Uri.EscapeDataString));
 
+    private static IOException AccessError(HttpResponseMessage response)
+    {
+        var headers = response.Headers;
+        bool exhausted = headers.TryGetValues("X-RateLimit-Remaining", out var values) && values.FirstOrDefault() == "0";
+        var delay = headers.RetryAfter;
+        int status = (int)response.StatusCode;
+        if (status == 403 && !exhausted && delay == null)
+            return new IOException("Accesso al catalogo WinGet negato (HTTP 403). Verifica le regole di rete e del proxy.");
+
+        string message = $"Limite di richieste al catalogo WinGet raggiunto (HTTP {status}).";
+        if (exhausted && headers.TryGetValues("X-RateLimit-Reset", out var reset) &&
+            long.TryParse(reset.FirstOrDefault(), NumberStyles.None, CultureInfo.InvariantCulture, out var seconds) &&
+            seconds is > 0 and <= 253402300799)
+        {
+            var utc = DateTimeOffset.FromUnixTimeSeconds(seconds).ToString("dd/MM/yyyy HH:mm:ss", CultureInfo.InvariantCulture);
+            message += $" Nuova disponibilità prevista il {utc} UTC.";
+        }
+        else if (delay?.Delta is TimeSpan wait)
+            message += $" Attendi almeno {(long)wait.TotalSeconds} secondi prima di ripetere la ricerca.";
+        return new CatalogRateLimitException(message);
+    }
+
     private async Task<byte[]> ReadAsync(string url, CancellationToken token)
     {
         try
         {
             using var response = await client.GetAsync(url, token).ConfigureAwait(false);
             if (response.StatusCode is HttpStatusCode.Forbidden or (HttpStatusCode)429)
-                throw new IOException("Accesso al catalogo GitHub negato o limite di richieste raggiunto.");
+                throw AccessError(response);
             if (response.StatusCode != HttpStatusCode.OK)
                 throw new IOException($"Catalogo WinGet non disponibile (HTTP {(int)response.StatusCode}).");
             return await response.Content.ReadAsByteArrayAsync().ConfigureAwait(false);

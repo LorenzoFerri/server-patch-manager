@@ -59,6 +59,10 @@ public interface IUpdates
     Task InstallAsync(List<Patch> patches, Action<ProgressEvent> progress, Action<ItemResult> result, Action beforeInstall);
     List<ItemResult> Verify(List<Patch> patches);
 }
+public sealed class CatalogRateLimitException : System.IO.IOException
+{
+    public CatalogRateLimitException(string message) : base(message) { }
+}
 public interface IOnlineUpdates
 {
     bool Supports(AppInfo variant);

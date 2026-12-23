@@ -68,6 +68,7 @@ public sealed class ApplicationCatalog
 
         var eligible = rows.Where(row => !row.App.PerUser && !string.IsNullOrEmpty(row.App.PackageId)).ToList();
         int position = 0;
+        string rateLimit = null;
         foreach (var row in eligible)
         {
             token.ThrowIfCancellationRequested();
@@ -87,6 +88,13 @@ public sealed class ApplicationCatalog
                 continue;
             }
 
+            // Keep local and policy results, but stop asking a throttled catalog during this scan.
+            if (rateLimit != null && onlineUpdates.Supports(app))
+            {
+                row.Status = "Ricerca sospesa. " + rateLimit;
+                row.LookupFailed = true;
+                continue;
+            }
             PackageInfo target;
             try
             {
@@ -102,6 +110,7 @@ public sealed class ApplicationCatalog
                 or Win32Exception or InvalidOperationException or TimeoutException)
             {
                 token.ThrowIfCancellationRequested();
+                if (ex is CatalogRateLimitException) rateLimit = ex.Message;
                 row.Status = "Impossibile cercare aggiornamenti. " + ex.Message;
                 row.LookupFailed = true;
                 continue;
