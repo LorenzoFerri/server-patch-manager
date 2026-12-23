@@ -49,9 +49,10 @@ internal sealed class Inventory
 
         events.Column("Local time", 145, e => Summary.When(e.Utc)).Column("Update", 285, e => e.Title)
             .Column("Operation", 100, e => e.Operation).Column("Result", 110, e => e.Result)
+            .Column("Later success", 145, e => Summary.When(e.LaterSuccessUtc))
             .Column("Code", 95, e => e.Code).Column("Client", 140, e => e.Client);
         events.Activated += () => _ = window.Run("Event details", EventDetail);
-        var hideDefinitions = Ui.Check("Hide definition updates (KB2267602)");
+        var hideDefinitions = Ui.Check("Hide Defender updates (KB2267602, KB4052623)");
         var history = new List<UpdateEvent>();
         void DisplayHistory() => events.LoadRows(history.Where(e => !hideDefinitions.Checked || !e.DefinitionUpdate));
         hideDefinitions.CheckedChanged += (_, _) => DisplayHistory();

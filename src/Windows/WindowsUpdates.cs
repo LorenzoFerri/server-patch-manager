@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading.Tasks;
@@ -269,8 +270,17 @@ public sealed class WindowsUpdates : IUpdates
     public List<ItemResult> Verify(List<Patch> patches)
     {
         if (patches.Count == 0) return new();
-        var installed = Search(Session(), "Type='Software' and IsInstalled=1", false)
-            .ToLookup(x => (string)Id(((dynamic)x).Identity), x => (int)((dynamic)x).Identity.RevisionNumber);
+        List<object> entries;
+        try { entries = Search(Session(), "Type='Software' and IsInstalled=1", false); }
+        catch (COMException unavailable) when (unavailable.ErrorCode == unchecked((int)0x80248014))
+        {
+            // The local service can be absent on a newly provisioned image. Do not
+            // register a service, change the source or claim a successful verification.
+            return patches.Select(p => Outcome(p, false, false, unavailable.ErrorCode,
+                "0x80248014. Windows Update does not recognize the configured service in its local data store. " +
+                "Check the update source and complete a scan before verifying again.")).ToList();
+        }
+        var installed = entries.ToLookup(x => (string)Id(((dynamic)x).Identity), x => (int)((dynamic)x).Identity.RevisionNumber);
         return patches.Select(patch =>
         {
             bool verified = installed[patch.Id].Contains(patch.Revision);
@@ -309,6 +319,11 @@ public sealed class WindowsUpdates : IUpdates
                 Result = Status((int)entry.ResultCode)
             });
         }
+        var successes = history.Where(e => e.Result == "Succeeded")
+            .ToLookup(e => new { e.Id, e.Operation });
+        foreach (var failed in history.Where(e => e.Result != "Succeeded"))
+            failed.LaterSuccessUtc = successes[new { failed.Id, failed.Operation }]
+                .Where(e => e.Utc > failed.Utc).Select(e => e.Utc).DefaultIfEmpty().Min();
         return history;
     }
 

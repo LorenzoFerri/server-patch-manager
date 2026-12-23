@@ -122,6 +122,9 @@ public sealed class SessionLogs : ISessionLogs, IEventDetails
         };
         bool success = item.Result == "Succeeded";
         if (!success) lines.Add(Description(item.Code));
+        if (item.LaterSuccessUtc > 0)
+            lines.Add("Later success for this update and operation: " +
+                new DateTime(item.LaterSuccessUtc, DateTimeKind.Utc).ToString("u", CultureInfo.InvariantCulture));
         const long interval = 5 * TimeSpan.TicksPerMinute;
         if (item.Utc >= interval && item.Utc <= DateTime.MaxValue.Ticks - interval)
         {
@@ -150,6 +153,7 @@ public sealed class SessionLogs : ISessionLogs, IEventDetails
         "0X80072EE2" => "Network request timed out. Check update source connectivity.",
         "0X80072EE7" => "Server name resolution failed. Check DNS and proxy settings.",
         "0X800F081F" => "Servicing source files are missing. Review CBS.log.",
+        "0X80248014" => "The update service is absent from the local Windows Update data store.",
         "0X80240016" => "Another installation is running or a restart is required.",
         "0X80240017" => "The update does not apply to this system.",
         "0X8024001E" => "The update service or operating system was shutting down.",

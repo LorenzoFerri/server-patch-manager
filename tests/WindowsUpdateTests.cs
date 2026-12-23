@@ -67,6 +67,16 @@ internal static class WindowsUpdateTests
         var verification = adapter.Verify(batch);
         Check.True(!source.Online && source.Criteria.Contains("IsInstalled=1"), "Installed updates are verified locally");
         Check.True(verification[0].Success && verification[1].RequiredReview, "Another revision is not proof of installation");
+        source.SearchError = unchecked((int)0x80248014);
+        var unavailable = adapter.Verify(batch);
+        Check.True(unavailable.Count == batch.Count && unavailable.All(outcome =>
+            !outcome.Success && outcome.RequiredReview && outcome.Code == "0x80248014"),
+            "An uninitialized local catalog cannot confirm any patch");
+        Check.True(!source.Online, "A missing local service must not redirect to an online service");
+        source.SearchError = unchecked((int)0x80070005);
+        Check.Throws<System.Runtime.InteropServices.COMException>(() => adapter.Verify(batch),
+            "An unrelated Windows Update error keeps its own identity");
+        source.SearchError = 0;
         source.Rows.Clear();
         Check.True(adapter.Verify(batch).All(x => !x.Success), "Disappearing from the catalog does not confirm installation");
         Check.True(adapter.Diagnose().Any(x => x.Contains("did not identify")), "Unknown restart cause stays unknown");
@@ -221,7 +231,9 @@ public sealed class UpdateSourceDouble
         done.Invoke(this, null);
         return this;
     }
-    public object EndSearch(object job) => this;
+    public int SearchError;
+    public object EndSearch(object job) => SearchError == 0 ? this :
+        throw new System.Runtime.InteropServices.COMException("Local catalog error", SearchError);
     public object BeginDownload(UpdateNotification changed, UpdateNotification done, object state)
     {
         changed.Invoke(this, new ProgressArgs(27, 0));

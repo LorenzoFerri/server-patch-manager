@@ -171,7 +171,9 @@ public sealed class Patch
 
 public sealed class UpdateEvent
 {
-    public bool DefinitionUpdate => Title?.IndexOf("KB2267602", StringComparison.OrdinalIgnoreCase) >= 0;
+    public bool DefinitionUpdate => Title?.IndexOf("KB2267602", StringComparison.OrdinalIgnoreCase) >= 0 ||
+        Title?.IndexOf("KB4052623", StringComparison.OrdinalIgnoreCase) >= 0;
+    public long LaterSuccessUtc { get; set; }
     public string Id { get; set; } = "";
     public string Title { get; set; } = "";
     public string Operation { get; set; } = "";

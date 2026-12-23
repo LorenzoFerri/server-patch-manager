@@ -25,12 +25,14 @@ internal static class WindowsSmoke
         // A non-existent fixture ID exercises the local WUA search callbacks without
         // requiring a particular KB, web access or any changes to the machine.
         var local = new WindowsUpdates().Verify(new() { new Patch { Id = Guid.Empty.ToString("D"), Revision = 1 } });
-        Check.True(local.Count == 1 && !local[0].Success, "Verify using the offline WUA catalog");
+        Check.True(local.Count == 1 && !local[0].Success && local[0].RequiredReview,
+            "An absent update must never be verified");
+        Console.WriteLine("Offline WUA fixture result: " + local[0].Message);
         var runner = new ChocolateyRunner();
         var chocolatey = new ChocolateyPackages(runner, new WindowsInventory());
         var installed = chocolatey.ListAsync("", true, "", CancellationToken.None).GetAwaiter().GetResult();
         Check.True(installed.Count > 0, "Read machine packages from the runner's Chocolatey CLI");
-        Console.WriteLine($"Chocolatey {runner.Run("--version").Output.Trim()} and offline WUA search passed.");
+        Console.WriteLine($"Chocolatey {runner.Run("--version").Output.Trim()} inventory passed.");
         Console.WriteLine("Read-only Windows probe passed.");
     }
 }
