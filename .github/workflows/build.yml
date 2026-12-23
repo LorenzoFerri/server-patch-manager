@@ -99,6 +99,7 @@ jobs:
         if: matrix.os == 'windows-2022'
         shell: pwsh
         run: |
+          Start-Service -Name docker -ErrorAction Stop
           $payload = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP\clean-setup"
           Copy-Item .\artifacts\ServerPatchManager-Setup.exe, .\tests\FreshSetup.ps1 $payload.FullName
           Copy-Item .\tests\bin\Release\net462\ServerPatch.Tests.exe, .\tests\bin\Release\net462\ServerPatch.Tests.exe.config $payload.FullName
