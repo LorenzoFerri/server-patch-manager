@@ -5,7 +5,7 @@ using System.Text.RegularExpressions;
 
 namespace ServerPatch.Core;
 
-/// <summary>Maps observed installations to approved Chocolatey package identities.
+/// <summary>Maps installed software to product variants shared by online and archive updates.
 /// Upstream IDs are discovery hints only and never authorize installation.</summary>
 public static class Products
 {

@@ -36,6 +36,11 @@ internal static class Ui
             Padding = new Padding(8, 3, 8, 3), UseVisualStyleBackColor = false
         };
         b.FlatAppearance.BorderColor = primary ? Accent : Color.FromArgb(184, 200, 206);
+        if (primary)
+        {
+            b.FlatAppearance.MouseOverBackColor = Color.FromArgb(0, 83, 79);
+            b.FlatAppearance.MouseDownBackColor = Color.FromArgb(0, 65, 61);
+        }
         b.Click += (_, _) => action();
         return b;
     }

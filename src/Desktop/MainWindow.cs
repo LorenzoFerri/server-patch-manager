@@ -67,12 +67,12 @@ public sealed class MainWindow : Form
         Add(Page.Server, "Server", "Cerca gli aggiornamenti di Windows e delle applicazioni, poi verifica la selezione.", overview.Content);
         Add(Page.Windows, "Windows Update", "Scegli le patch disponibili dalla sorgente configurata sul server.", Selection.Windows);
         Add(Page.Applications, "Applicazioni", "Cerca gli aggiornamenti online. In Dettagli trovi l’origine dei file e le impronte SHA-256.", Selection.Applications);
-        Add(Page.Plan, "Piano di intervento", "Per modificare la selezione torna a Windows Update o Applicazioni. I filtri conservano le spunte.", plan.Content);
+        Add(Page.Plan, "Piano di intervento", "Modifica le scelte in Windows Update e Applicazioni. I filtri conservano le spunte.", plan.Content);
         Add(Page.Archive, "Archivio pacchetti", "Qui puoi gestire i pacchetti locali di Chocolatey, se li utilizzi.", library.Archive);
         Add(Page.History, "Sessioni", "Seleziona un intervento per controllarne l’avanzamento, l’esito e i rapporti.", Sessions.History);
         Add(Page.Logs, "Registri", "Consulta il registro della sessione o le operazioni di manutenzione di Windows.", Sessions.Logs);
         Add(Page.Diagnostics, "Cronologia", "Consulta gli eventi di Windows Update e verifica se serve un riavvio.", Selection.Diagnostics);
-        Add(Page.Catalog, "Catalogo", "Per cercare pacchetti Chocolatey indica la sorgente HTTPS nelle impostazioni del server.", library.Catalog);
+        Add(Page.Catalog, "Catalogo", "Catalogo facoltativo di Chocolatey. Imposta la sorgente HTTPS in Server → Impostazioni.", library.Catalog);
 
         foreach (Page page in Enum.GetValues(typeof(Page)))
         {

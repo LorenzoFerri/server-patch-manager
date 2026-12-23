@@ -10,6 +10,8 @@ namespace ServerPatch.Windows;
 // never executable instructions, a command line, or a different product family.
 internal static class OnlineRules
 {
+    // Pin a fixed VideoLAN mirror so the reviewed URL cannot redirect to an arbitrary regional host.
+    private const string VlcMirror = "https://ftp.fau.de/videolan/vlc/";
     private const string Inno = "/SP- /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /RESTARTEXITCODE=3010 /NOCLOSEAPPLICATIONS /NORESTARTAPPLICATIONS";
     private sealed class Rule
     {
@@ -82,6 +84,7 @@ internal static class OnlineRules
             uri.HostNameType != UriHostNameType.Dns || uri.UserInfo != "" || uri.Fragment != "" ||
             !Rules.TryGetValue(app.ProductId, out var rule)) return false;
         string path = uri.GetLeftPart(UriPartial.Path);
+        if (app.ProductId == "vlc") return path.StartsWith(VlcMirror, StringComparison.Ordinal);
         if (path.StartsWith(rule.Origin, StringComparison.Ordinal) ||
             app.ProductId == "7zip" && (path.StartsWith("https://www.7-zip.org/a/", StringComparison.Ordinal) ||
             path.StartsWith("https://7-zip.org/a/", StringComparison.Ordinal))) return true;
@@ -93,7 +96,6 @@ internal static class OnlineRules
         {
             "winscp" => host == "downloads.sourceforge.net" || host.EndsWith(".dl.sourceforge.net", StringComparison.Ordinal),
             "sumatrapdf" => host == "files.sumatrapdfreader.org",
-            "vlc" => host == "get.videolan.org" || host.EndsWith(".videolan.org", StringComparison.Ordinal),
             _ => false
         };
     }
@@ -120,7 +122,15 @@ internal static class OnlineRules
         if (selected.MinimumOSVersion != "" && (!Version.TryParse(selected.MinimumOSVersion, out var minimum) ||
             minimum.Build < 0 || minimum.Build > build || minimum.Build == build && minimum.Revision > 0))
             throw new NotSupportedException("Il pacchetto richiede Windows " + selected.MinimumOSVersion + " o versioni successive.");
-        var url = new Uri(selected.InstallerUrl);
+        var source = selected.InstallerUrl;
+        if (app.ProductId == "vlc")
+        {
+            string origin = Rules[app.ProductId].Origin;
+            if (!source.StartsWith(origin, StringComparison.Ordinal))
+                throw new InvalidDataException("Indirizzo di VideoLAN non riconosciuto.");
+            source = VlcMirror + source.Substring(origin.Length);
+        }
+        var url = new Uri(source);
         if (!AllowedUri(app, url, false))
             throw new InvalidDataException("L’indirizzo di download non è tra quelli autorizzati per il prodotto.");
         if (!url.AbsolutePath.EndsWith("." + app.Installer, StringComparison.OrdinalIgnoreCase) &&
@@ -133,7 +143,7 @@ internal static class OnlineRules
         return new PackageInfo
         {
             Id = app.PackageId, Version = display, CatalogVersion = version, FileName = "installer." + app.Installer,
-            Source = selected.InstallerUrl, Hash = selected.InstallerSha256, Notes = id
+            Source = source, Hash = selected.InstallerSha256, Notes = id
         };
     }
 

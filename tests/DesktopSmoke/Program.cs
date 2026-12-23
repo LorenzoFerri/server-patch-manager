@@ -148,6 +148,8 @@ internal static class Program
         Check(!draft.LicenseApproved && !draft.BackupConfirmed, "Preview granted approval.");
 
         // Stale filters and consents from previous manual checks must not affect Check all.
+        Check(string.IsNullOrEmpty(scenario.SettingsAsync().GetAwaiter().GetResult().OnlineSource),
+            "This test must run without a configured Chocolatey source.");
         Visible(form).OfType<CheckBox>().Single(c => c.Text.StartsWith("Ho verificato")).Checked = true;
         Click("Windows Update");
         Filter().Text = "Aggiornamento SQL";

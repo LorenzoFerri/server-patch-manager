@@ -15,7 +15,7 @@ internal sealed class ActionGuide : Panel
         Dock = DockStyle.Fill, AutoScroll = true, BackColor = Color.White,
         AccessibleName = "Guida ai comandi", TabStop = true
     };
-    private readonly List<Label[]> entries = new();
+    private readonly List<Entry> entries = new();
     private readonly Font actionFont;
 
     public ActionGuide(Page page, Control content, ToolTip tips)
@@ -32,15 +32,26 @@ internal sealed class ActionGuide : Panel
             tips.SetToolTip(button, text);
             var name = new Label { Text = caption, Font = actionFont, ForeColor = Ui.Accent, UseMnemonic = false };
             var description = new Label { Text = text, ForeColor = Ui.Ink, UseMnemonic = false };
-            entries.Add(new[] { name, description });
+            entry.NameLabel = name;
+            entry.TextLabel = description;
+            entries.Add(entry);
             list.Controls.Add(name);
             list.Controls.Add(description);
 
             void Reveal(object sender, EventArgs args)
             {
                 if (!Visible) return;
-                list.ScrollControlIntoView(description);
-                list.ScrollControlIntoView(name);
+                if (Dock == DockStyle.Top)
+                {
+                    // Align the whole compact entry with the top of the viewport.
+                    int offset = name.Top - list.AutoScrollPosition.Y - Padding.Bottom;
+                    list.AutoScrollPosition = new Point(0, Math.Max(0, offset));
+                }
+                else
+                {
+                    list.ScrollControlIntoView(description);
+                    list.ScrollControlIntoView(name);
+                }
             }
             button.Enter += Reveal;
             button.MouseEnter += Reveal;
@@ -75,21 +86,33 @@ internal sealed class ActionGuide : Panel
         int width = (side ? Width - gap : area.Width) - SystemInformation.VerticalScrollBarWidth - 2 * gap;
         int titleWidth = side ? width : Math.Min(width / 3, 14 * Font.Height);
         int y = gap;
+        int rowHeight = 0;
 
         list.SuspendLayout();
         list.AutoScrollPosition = Point.Empty;
         foreach (var entry in entries)
         {
-            var name = entry[0];
-            var description = entry[1];
+            var name = entry.NameLabel;
+            var description = entry.TextLabel;
             int titleHeight = Place(name, gap, y, titleWidth);
             int textHeight = side ? Place(description, gap, y + titleHeight + 2, width)
                 : Place(description, titleWidth + 2 * gap, y, width - titleWidth - gap);
-            y += gap + (side ? titleHeight + 2 + textHeight : Math.Max(titleHeight, textHeight));
+            if (side) y += gap + titleHeight + 2 + textHeight;
+            else rowHeight = Math.Max(rowHeight, Math.Max(titleHeight, textHeight));
+        }
+        if (!side)
+        {
+            // The compact view shows one complete entry and follows mouse or keyboard focus.
+            Height = Math.Min(rowHeight + 3 * gap, area.Height / 4);
+            foreach (var entry in entries)
+            {
+                entry.NameLabel.Top = entry.TextLabel.Top = y;
+                y += rowHeight + 2 * gap;
+            }
+            y -= gap;
         }
         list.AutoScrollMinSize = new Size(0, y);
         list.ResumeLayout(true);
-        if (!side) Height = Math.Min(y + gap, Math.Min(area.Height / 5, 7 * Font.Height));
     }
 
     private static int Place(Label text, int x, int y, int width)
@@ -103,6 +126,8 @@ internal sealed class ActionGuide : Panel
     {
         public string Caption { get; }
         public string Text { get; }
+        public Label NameLabel { get; set; }
+        public Label TextLabel { get; set; }
         public Entry(string caption, string text) { Caption = caption; Text = text; }
     }
 
@@ -135,7 +160,7 @@ internal sealed class ActionGuide : Panel
             new Entry("Dettagli", "Mostra versione, architettura e motivo della scelta. Per le offerte online indica origine e impronta SHA-256."),
             new Entry("Rivedi piano", "Mostra insieme le applicazioni e le patch Windows selezionate."),
             new Entry("Cerca nell’archivio", "Confronta le applicazioni con i pacchetti Chocolatey già presenti nell’archivio locale."),
-            new Entry("Conferma versione", "Registra la versione installata come verificata su questo server."),
+            new Entry("Conferma versione", "Registra la versione installata come verificata e riattiva gli aggiornamenti."),
             new Entry("Sospendi versione", "Blocca la versione segnalata e sospende gli aggiornamenti del prodotto. La versione installata rimane sul server."),
             new Entry("Riprendi aggiornamenti", "Riattiva la ricerca delle versioni ammesse dal profilo."),
             new Entry("Associa ID", "Collega un ID Chocolatey per monitorare le versioni. Lascia vuoto il campo per scollegarlo.")
@@ -143,7 +168,7 @@ internal sealed class ActionGuide : Panel
         Page.Plan => new[]
         {
             new Entry("Anteprima", "Mostra il piano e segnala i controlli ancora necessari. Puoi leggerlo prima di dare qualsiasi autorizzazione."),
-            new Entry("Verifica e autorizza…", "Controlla la selezione e le licenze. Alla conferma finale avvia l’intervento o lo pianifica negli orari scelti. Un riavvio va autorizzato a parte.")
+            new Entry("Verifica e autorizza…", "Avvia o pianifica il lavoro solo dopo la verifica e la conferma. Il riavvio richiede un consenso a parte.")
         },
         Page.Archive => new[]
         {
