@@ -72,17 +72,36 @@ internal static class PublisherInstallerTests
         finally { Directory.Delete(root, true); }
     }
 
+    private const string EventPrefix = "ServerPatchInstallerTest-";
+
+    // Use the same test executable for both generations. PowerShell is optional
+    // on Server 2008 and the installer itself does not depend on it.
+    internal static int RunProcessFixture(bool launcher, string id)
+    {
+        if (!Guid.TryParseExact(id, "N", out _)) return 87;
+        if (launcher)
+        {
+            using var child = Process.Start(new ProcessStartInfo
+            {
+                FileName = typeof(PublisherInstallerTests).Assembly.Location,
+                Arguments = "--signal-test-event " + id,
+                UseShellExecute = false, CreateNoWindow = true
+            });
+            return 37;
+        }
+        using var done = EventWaitHandle.OpenExisting(EventPrefix + id);
+        return done.Set() ? 0 : 1;
+    }
+
     private static void VerifyNativeChildCompletion(string root)
     {
         // The launcher exits immediately. Only its separate child signals completion.
-        string name = "ServerPatchInstallerTest-" + Guid.NewGuid().ToString("N");
-        using var done = new EventWaitHandle(false, EventResetMode.ManualReset, name);
-        string shell = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe");
+        string id = Guid.NewGuid().ToString("N");
+        using var done = new EventWaitHandle(false, EventResetMode.ManualReset, EventPrefix + id);
         var command = new ProcessStartInfo
         {
-            FileName = Path.Combine(Environment.SystemDirectory, "cmd.exe"),
-            Arguments = $"/d /c start \"\" /b \"{shell}\" -NoProfile -NonInteractive -Command " +
-                $"\"[System.Threading.EventWaitHandle]::OpenExisting('{name}').Set()\" & exit /b 37",
+            FileName = typeof(PublisherInstallerTests).Assembly.Location,
+            Arguments = "--launch-test-child " + id,
             WorkingDirectory = root,
             UseShellExecute = false, CreateNoWindow = true
         };
