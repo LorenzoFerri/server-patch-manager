@@ -59,9 +59,18 @@ public sealed class WindowsInventory : IInventory
                 Architecture = arch
             };
             Products.Identify(app, variants, processes => InventoryImage.Probe(
-                processes, Value(entry, "InstallLocation"), Value(entry, "DisplayIcon")));
+                processes, Value(entry, "InstallLocation"), Value(entry, "DisplayIcon")),
+                !user && view == RegistryView.Registry64 && IsUnifiedReader(root, id));
             apps.Add(app);
         }
+    }
+
+    private static bool IsUnifiedReader(RegistryKey machine, string id)
+    {
+        // Never infer the Reader edition from the shared Acrobat display name alone.
+        if (!string.Equals(id, "{AC76BA86-1033-FF00-7760-BC15014EA700}", StringComparison.OrdinalIgnoreCase)) return false;
+        using var setup = machine.OpenSubKey(@"SOFTWARE\Adobe\Adobe Acrobat\DC\Installer");
+        return setup != null && Value(setup, "SCAPackageLevel") == "1";
     }
 
     private static string Value(RegistryKey entry, string value) => Convert.ToString(

@@ -32,19 +32,25 @@ internal static class InventoryTests
         Products.Catalog().ToDictionary(p => p.Key, StringComparer.OrdinalIgnoreCase);
 
     private static AppInfo Match(string name, string publisher, string version = "1.2.3",
-        string view = "x64", string pe = "", string format = "exe", bool user = false)
+        string view = "x64", string pe = "", string format = "exe", bool user = false, bool unified = false)
     {
         var app = new AppInfo
         {
             Name = name, Publisher = publisher, Version = version, Architecture = view,
             Installer = format, PerUser = user
         };
-        Products.Identify(app, Catalog, _ => pe);
+        Products.Identify(app, Catalog, _ => pe, unified);
         return app;
     }
 
     private static void Profiles()
     {
+        var mui = Match("Adobe Acrobat Reader MUI", "Adobe", view: "x86", format: "msi");
+        Check.True(mui.PackageId == "spm.reader-x86.x86.exe" && mui.Installer == "exe", "Reader MUI uses its EXE wrapper");
+        var reader = Match("Adobe Acrobat (64-bit)", "Adobe", format: "msi", unified: true);
+        Check.True(reader.PackageId == "spm.reader-x64.x64.exe" && reader.Installer == "exe", "Verified unified Reader");
+        var paid = Match("Adobe Acrobat (64-bit)", "Adobe", format: "msi");
+        Check.True(paid.PackageId == "" && Products.Conflicts(reader, paid), "Unknown or paid Acrobat cannot be replaced with Reader");
         Check.Equal(21, Catalog.Values.Select(p => p.ProductId).Distinct().Count(), "Product profiles");
         Check.True(Catalog.Values.All(p => p.PackageId.StartsWith("spm.", StringComparison.Ordinal) &&
             p.PackageId == p.Key && Products.VariantId(p) == p.Key),

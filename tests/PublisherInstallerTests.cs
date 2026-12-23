@@ -8,6 +8,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using ServerPatch.Core;
 using ServerPatch.Windows;
+using RunningProcess = ServerPatch.Windows.PublisherInstaller.RunningProcess;
 
 namespace ServerPatch.Tests;
 
@@ -173,5 +174,53 @@ internal static class PublisherInstallerTests
             Check.Equal(0, Directory.GetFileSystemEntries(root).Length, "Remove staged installer after execution");
         }
         Check.Equal(5, launches, "Exactly one execution per verified and admitted update");
+        Everything(root, image);
+    }
+
+    private static void Everything(string root, byte[] image)
+    {
+        using var client = new HttpClient(new Endpoint { Reply = _ => Download(image) });
+        var change = new AppChange
+        {
+            Before = new AppInfo { Name = "Everything", ProductId = "everything", Installer = "exe", Architecture = "x64" },
+            Target = new PackageInfo
+            {
+                Id = "spm.everything.x64.exe", Version = "1.4.1.1028", Hash = Hash(image), FileName = "installer.exe",
+                Source = "https://www.voidtools.com/Everything-1.4.1.1028.x64-Setup.exe"
+            }
+        };
+        int pid = 0, nextPid = 0, exit = 0;
+        var service = new RunningProcess(42, 0);
+        var processes = Array.Empty<RunningProcess>();
+        var installer = new PublisherInstaller(root, client, _ => { pid = nextPid; return exit; },
+            () => pid, name => name == "everything64" ? Array.Empty<RunningProcess>() : processes);
+        ItemResult Apply() => installer.ApplyAsync(change, null, () => { }).GetAwaiter().GetResult();
+        void Block(string reason) => Check.Throws<InvalidOperationException>(() => installer.CheckIdle("everything"), reason);
+
+        Check.True(Apply().Success, "The Everything service is optional");
+        processes = new[] { service };
+        Block("Session zero alone does not identify a service");
+        pid = 43;
+        Block("The service PID must match");
+        pid = 42;
+        Check.Throws<InvalidOperationException>(() => installer.CheckIdle("7zip"), "No unrelated service exemption");
+        processes = new[] { new RunningProcess(pid, 1) };
+        Block("An interactive process is never exempt");
+        processes = new[] { service, new RunningProcess(43, 2) };
+        Block("The service does not exempt a second process");
+        processes = Array.Empty<RunningProcess>();
+        Block("Do not trust a service PID with no matching executable");
+        processes = new[] { service };
+        nextPid = 44;
+        Check.True(Apply().Success, "The vendor installer can restart its service with a different PID");
+        foreach (int code in new[] { 0, 3010 })
+        {
+            exit = code;
+            pid = 42;
+            nextPid = 0;
+            var result = Apply();
+            Check.True(!result.Success && result.RequiredReview && result.Message.Contains("servizio Everything") &&
+                result.Restart == (code == 3010), "A previously running service must be running after exit " + code);
+        }
     }
 }

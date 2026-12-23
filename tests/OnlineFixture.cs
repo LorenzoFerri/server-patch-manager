@@ -78,20 +78,36 @@ internal static class OnlineFixture
         using var session = new AppSession(store, inventory, online);
         var service = session.Service;
         ApplicationCatalog.RequireAbsent(item, inventory.Read());
-        if (desktop)
+        try
         {
-            Check.True(service.InstallableAsync().GetAwaiter().GetResult().Any(a => a.PackageId == variant),
-                "This variant is unavailable for fresh installation.");
-            DesktopRun.Run(service, variant, () => session.Maintenance.Completion);
+            RunCase();
         }
-        else
+        catch
         {
-            // Server Core has no desktop and cannot authorize desktop maintenance.
-            // Exercise the real discovery and install components independently.
-            CheckContainerAsync(service, inventory, online, variant).GetAwaiter().GetResult();
+            // Report only the relevant registrations from these disposable machines.
+            foreach (var app in inventory.Read().Where(a => Products.Conflicts(item, a) ||
+                item.ProductId.StartsWith("reader-") && a.Name.StartsWith("Adobe Acrobat")))
+                Console.WriteLine($"Inventory {app.Name} · {app.Publisher} · {app.Version} · {app.Architecture} · {app.Installer} · {app.PackageId} · {app.Note}");
+            throw;
         }
-        var verified = inventory.Read().Single(a => a.PackageId == variant && !a.PerUser);
-        Console.WriteLine($"PASS Online {variant} · installed and upgraded to {verified.Version}");
+
+        void RunCase()
+        {
+            if (desktop)
+            {
+                Check.True(service.InstallableAsync().GetAwaiter().GetResult().Any(a => a.PackageId == variant),
+                    "This variant is unavailable for fresh installation.");
+                DesktopRun.Run(service, variant, () => session.Maintenance.Completion);
+            }
+            else
+            {
+                // Server Core has no desktop and cannot authorize desktop maintenance.
+                // Exercise the real discovery and install components independently.
+                CheckContainerAsync(service, inventory, online, variant).GetAwaiter().GetResult();
+            }
+            var verified = inventory.Read().Single(a => a.PackageId == variant && !a.PerUser);
+            Console.WriteLine($"PASS Online {variant} · installed and upgraded to {verified.Version}");
+        }
     }
 
     private static async Task CheckContainerAsync(IConsoleService service, IInventory inventory, IOnlineUpdates online, string variant)

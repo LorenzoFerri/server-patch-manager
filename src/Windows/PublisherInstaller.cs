@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Management;
 using System.Net;
 using System.Net.Http;
 using System.Runtime.InteropServices;
@@ -21,25 +22,67 @@ internal sealed class PublisherInstaller
     private readonly string root;
     private readonly HttpClient client;
     private readonly Func<ProcessStartInfo, int> run;
+    private readonly Func<int> everythingServicePid;
+    private readonly Func<string, RunningProcess[]> findProcesses;
 
     internal PublisherInstaller(string root, HttpClient client) : this(root, client, Execute) { }
 
-    internal PublisherInstaller(string root, HttpClient client, Func<ProcessStartInfo, int> run)
+    internal PublisherInstaller(string root, HttpClient client, Func<ProcessStartInfo, int> run,
+        Func<int> everythingServicePid = null, Func<string, RunningProcess[]> findProcesses = null)
     {
         this.root = root;
         this.client = client;
         this.run = run;
+        this.everythingServicePid = everythingServicePid ?? EverythingServicePid;
+        this.findProcesses = findProcesses ?? FindProcesses;
     }
 
-    internal static void CheckIdle(string productId)
+    internal readonly struct RunningProcess
     {
-        foreach (var name in Products.ProcessNames(productId))
+        internal readonly int Id, Session;
+        internal RunningProcess(int id, int session) { Id = id; Session = session; }
+    }
+
+    private static RunningProcess[] FindProcesses(string name)
+    {
+        var processes = Process.GetProcessesByName(name);
+        try { return processes.Select(p => new RunningProcess(p.Id, p.SessionId)).ToArray(); }
+        finally { foreach (var process in processes) process.Dispose(); }
+    }
+
+    private static int EverythingServicePid()
+    {
+        using var search = new ManagementObjectSearcher(@"root\cimv2",
+            "SELECT State, ProcessId FROM Win32_Service WHERE Name = 'Everything'");
+        using var services = search.Get();
+        foreach (ManagementBaseObject service in services)
         {
-            var processes = Process.GetProcessesByName(name);
-            foreach (var process in processes) process.Dispose();
-            if (processes.Length != 0)
-                throw new InvalidOperationException($"Chiudi {name} prima di aggiornare l’applicazione.");
+            using (service)
+            {
+                if (service["State"] is "Stopped") return 0;
+                if (service["State"] is "Running" && service["ProcessId"] is uint pid && pid > 0)
+                    return checked((int)pid);
+                throw new InvalidOperationException("Verifica lo stato del servizio Everything prima di continuare.");
+            }
         }
+        return 0;
+    }
+
+    internal bool CheckIdle(string productId)
+    {
+        // Everything 1.4 uses the same executable for its service and its desktop client.
+        int servicePid = productId == "everything" ? everythingServicePid() : 0;
+        bool matched = false;
+        foreach (var name in Products.ProcessNames(productId))
+            foreach (var process in findProcesses(name))
+            {
+                if (servicePid <= 0 || process.Id != servicePid || process.Session != 0)
+                    throw new InvalidOperationException($"Chiudi {name} prima di aggiornare l’applicazione.");
+                matched = true;
+            }
+        if (servicePid != 0 && !matched)
+            throw new InvalidOperationException("Impossibile identificare il processo del servizio Everything.");
+        return matched;
     }
 
     internal async Task<ItemResult> ApplyAsync(AppChange change, Action<ProgressEvent> progress, Action beforeInstall)
@@ -76,7 +119,7 @@ internal sealed class PublisherInstaller
                 // Deny writes and replacement from verification through installer exit.
                 using var file = File.OpenRead(path);
                 Verify(file, app.Installer, target.Hash);
-                CheckIdle(app.ProductId);
+                bool serviceWasRunning = CheckIdle(app.ProductId);
                 progress?.Invoke(new ProgressEvent
                 {
                     Stage = "Installazione",
@@ -96,6 +139,12 @@ internal sealed class PublisherInstaller
                     1641 => "Il programma di installazione ha richiesto il riavvio. Verifica il server manualmente.",
                     _ => $"Il programma di installazione ha restituito il codice {code}. Verifica l’installazione prima di continuare."
                 };
+                if (result.Success && serviceWasRunning && everythingServicePid() <= 0)
+                {
+                    result.Success = false;
+                    result.RequiredReview = true;
+                    result.Message = "Il servizio Everything era attivo prima dell’aggiornamento e ora è fermo o assente. Verifica il servizio.";
+                }
             }
             finally
             {

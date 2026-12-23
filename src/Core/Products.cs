@@ -84,7 +84,7 @@ public static class Products
 
     private static Profile Reader(string arch) =>
         new("reader-" + arch, "Adobe Acrobat Reader", "Adobe|Adobe Inc.|Adobe Systems Incorporated",
-            @"Adobe Acrobat Reader(?: DC)?(?: \(64-bit\))?(?: - [\p{L} .()-]+)?", "exe",
+            @"Adobe Acrobat Reader(?: DC)?(?: MUI)?(?: \(64-bit\))?(?: - [\p{L} .()-]+)?", "exe",
             "acrobat acrord32 acrocef rdrcef", advanced: true, architecture: arch);
 
     private static Profile Runtime(string arch) =>
@@ -113,6 +113,9 @@ public static class Products
         if (Id.Equals(variant.PackageId, installed.PackageId) ||
             Id.Equals(group, InstallationGroup(installed.ProductId))) return true;
         if (!string.IsNullOrEmpty(installed.ProductId)) return false;
+        // Paid Acrobat and the unified Reader share an installation directory.
+        if (group == "reader" && (installed.Name ?? "").StartsWith("Adobe Acrobat", StringComparison.OrdinalIgnoreCase))
+            return true;
 
         // Per-user, ambiguous or unsupported registrations can have no resolved ID.
         // A matching display name blocks installation even when the publisher is unknown.
@@ -167,7 +170,7 @@ public static class Products
     // The OS adapter supplies the registry view and optional measured PE architecture.
     // A contradictory or inaccessible executable cannot be treated as a clean match.
     public static void Identify(AppInfo item, IReadOnlyDictionary<string, AppInfo> catalog,
-        Func<string[], string> inspectImages)
+        Func<string[], string> inspectImages, bool unifiedReader = false)
     {
         item.ProductId = item.PackageId = item.Channel = item.Locale = "";
         item.LocalOnly = item.Advanced = false;
@@ -177,7 +180,8 @@ public static class Products
             return;
         }
         var names = Profiles.Where(p => p.Publisher.Split('|').Contains(item.Publisher, Id)
-            && p.Name.IsMatch(item.Name)).ToList();
+            && (p.Name.IsMatch(item.Name) || (unifiedReader && p.Product == "reader-x64" &&
+                item.Architecture == "x64" && item.Installer == "msi" && Id.Equals(item.Name, "Adobe Acrobat (64-bit)")))).ToList();
         if (names.Count == 0)
         {
             item.Note = "Solo inventario. Nessuna corrispondenza approvata per prodotto e produttore.";
@@ -222,6 +226,9 @@ public static class Products
         item.Channel = profile.Channel;
         item.Advanced = profile.Advanced;
         item.LocalOnly = profile.Local;
+        // The publisher's Reader EXE registers its contained MSI in Windows.
+        // Use the approved outer format for discovery, never the embedded file.
+        if (profile.Product is "reader-x86" or "reader-x64" or "googlechrome") item.Installer = variant.Installer;
         item.Locale = variant.Locale;
         item.PackageId = id;
         item.Note = runtime ? "Architettura rilevata dall’identificativo del runtime VC++." :
