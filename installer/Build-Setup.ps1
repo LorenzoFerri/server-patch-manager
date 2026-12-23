@@ -8,18 +8,49 @@ $artifacts = Join-Path $repo 'artifacts'
 $inputs = Join-Path $artifacts 'prerequisites'
 New-Item -ItemType Directory -Path $inputs -Force | Out-Null
 
-# Microsoft reissued 4.6.2 for Server 2008 SP2. Pin the revised offline redistributable.
-$runtime = Join-Path $inputs 'ndp462.exe'
-$uri = 'https://download.microsoft.com/download/8/b/7/8b79adc2-162c-4cf4-a200-3aeaadc455bf/NDP462-KB3151800-x86-x64-AllOS-ENU.exe'
-if (!(Test-Path -LiteralPath $runtime)) {
-    Invoke-WebRequest -Uri $uri -OutFile $runtime -UseBasicParsing
+function Get-VerifiedRedistributable([string]$File, [string]$Uri, [string]$Digest) {
+    $path = Join-Path $inputs $File
+    if (!(Test-Path -LiteralPath $path)) {
+        Invoke-WebRequest -Uri $Uri -OutFile $path -UseBasicParsing
+    }
+    if ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $Digest) {
+        throw "Unexpected SHA-256 for $File. Review the upstream release."
+    }
+    $signature = Get-AuthenticodeSignature -LiteralPath $path
+    if ($signature.Status -ne 'Valid') {
+        throw "Authenticode verification failed for $File ($($signature.Status)). $($signature.StatusMessage)"
+    }
+    Write-Host "Validated $File, signed by $($signature.SignerCertificate.Subject)"
 }
-if ((Get-FileHash -LiteralPath $runtime -Algorithm SHA256).Hash -ne '8550E370DB2400AEDB4397E9958F12041DEF3BB63C03CC7625CE07E09F42303E') {
-    throw 'Unexpected .NET Framework 4.6.2 digest. Review the upstream release.'
+
+# Revised 4.6.2 runtime and the complete 4.0 redistributable containing the
+# Server 2008 SP2 shared loader update. Never package the individual MSUs.
+Get-VerifiedRedistributable 'ndp462.exe' 'https://download.microsoft.com/download/8/b/7/8b79adc2-162c-4cf4-a200-3aeaadc455bf/NDP462-KB3151800-x86-x64-AllOS-ENU.exe' '8550E370DB2400AEDB4397E9958F12041DEF3BB63C03CC7625CE07E09F42303E'
+Get-VerifiedRedistributable 'dotnet40.exe' 'https://download.microsoft.com/download/9/5/A/95A9616B-7A37-4AF6-BC36-D6EA96C8DAAE/dotNetFx40_Full_x86_x64.exe' '65E064258F2E418816B304F646FF9E87AF101E4C9552AB064BB74D281C38659F'
+
+if ($env:GITHUB_ACTIONS -eq 'true') {
+    # Exercise the launcher's extraction command in a fresh, protected directory.
+    # Do not run WUSA or any extracted setup program on the runner.
+    $stage = Join-Path $env:ProgramFiles "ServerPatch-KB956250-$([guid]::NewGuid())"
+    New-Item -ItemType Directory -Path $stage | Out-Null
+    try {
+        $extract = Start-Process -FilePath (Join-Path $inputs 'dotnet40.exe') -ArgumentList ('/x:"{0}" /q' -f $stage) -Wait -PassThru
+        if ($extract.ExitCode -ne 0) { throw "Extraction failed with code $($extract.ExitCode)." }
+        $expected = @{
+            x86 = '5AC30D2F8B1A478DF43CDB8982D316127ABD69830B6E8C1C268A817F9DC6E750'
+            x64 = '454DC7A6D227D10729C08F33AF2E0A6B2D31933A7D684A6C0811753B6E292D46'
+        }
+        foreach ($arch in $expected.Keys) {
+            $msu = Join-Path $stage "Windows6.0-KB956250-v6001-$arch.msu"
+            if ((Get-FileHash -LiteralPath $msu -Algorithm SHA256).Hash -ne $expected[$arch]) {
+                throw "Unexpected KB956250 digest for $arch."
+            }
+            Write-Host "Verified KB956250 extraction for $arch."
+        }
+    } finally {
+        Remove-Item -LiteralPath $stage -Recurse -Force
+    }
 }
-$signature = Get-AuthenticodeSignature -LiteralPath $runtime
-if ($signature.Status -ne 'Valid') { throw 'Invalid Authenticode signature for .NET Framework 4.6.2.' }
-Write-Host "Validated .NET Framework 4.6.2, signed by $($signature.SignerCertificate.Subject)"
 
 [xml]$props = Get-Content -Raw -LiteralPath (Join-Path $repo 'Directory.Build.props')
 $version = $props.SelectSingleNode('/Project/PropertyGroup/Version').InnerText

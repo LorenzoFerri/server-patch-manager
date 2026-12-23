@@ -22,10 +22,13 @@ SilentInstall silent
 
 Var Arguments
 Var Workspace
+Var NativeSystem
 
 Function Cleanup
   ${If} $Workspace != ""
     SetOutPath "$WINDIR"
+    Delete "$Workspace\dotnet40.exe"
+    RMDir /r "$Workspace\shared"
     Delete "$Workspace\framework.exe"
     Delete "$Workspace\ServerPatch.exe"
     Delete "$Workspace\ServerPatch.exe.config"
@@ -47,7 +50,11 @@ FunctionEnd
 
 !macro Stop CodeValue Reason
   ${If} $Arguments == ""
-    MessageBox MB_OK|MB_ICONSTOP "${Reason}"
+    !if ${CodeValue} == 3010
+      MessageBox MB_OK|MB_ICONINFORMATION "${Reason}"
+    !else
+      MessageBox MB_OK|MB_ICONSTOP "${Reason}"
+    !endif
   ${EndIf}
   StrCpy $Code ${CodeValue}
   Call Cleanup
@@ -94,16 +101,61 @@ Function CreateWorkspace
   ${EndIf}
 FunctionEnd
 
-Function ReadFramework
-  ReadRegDWORD $FrameworkRelease HKLM "SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full" "Release"
-  ${If} ${Errors}
-    StrCpy $FrameworkRelease 0
+Function ReadSharedVersion
+  ${If} $BuildNumber == 6002
+  ${OrIf} $BuildNumber == 6003
+    StrCpy $FrameworkMajor 0
+    ClearErrors
+    GetDLLVersion "$NativeSystem\mscoree.dll" $0 $1
+    ${Unless} ${Errors}
+      IntOp $FrameworkMajor $0 >> 16
+    ${EndUnless}
   ${EndIf}
   Call SelectPrerequisites
 FunctionEnd
 
-; The standalone Microsoft redistributable is already compressed and signed.
+Function ReadFramework
+  ClearErrors
+  ReadRegDWORD $FrameworkRelease HKLM "SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full" "Release"
+  ${If} ${Errors}
+    StrCpy $FrameworkRelease 0
+  ${EndIf}
+  Call ReadSharedVersion
+FunctionEnd
+
+; Keep the Microsoft redistributables intact. Only extract the older one,
+; never run its .NET 4.0 setup or replace Windows DLLs directly.
 SetCompress off
+Function InstallSharedUpdate
+  ClearErrors
+  File /oname=dotnet40.exe "..\artifacts\prerequisites\dotnet40.exe"
+  CreateDirectory "$Workspace\shared"
+  ${If} ${Errors}
+    !insertmacro Stop 1603 "Impossibile preparare i file di Microsoft per KB956250."
+  ${EndIf}
+  ExecWait '"$Workspace\dotnet40.exe" /x:"$Workspace\shared" /q' $Code
+  ${If} ${Errors}
+  ${OrIf} $Code != 0
+  ${OrIfNot} ${FileExists} "$Workspace\shared\$SharedUpdate"
+    !insertmacro Stop 1603 "Impossibile estrarre l’aggiornamento Microsoft KB956250 per $Platform."
+  ${EndIf}
+  ClearErrors
+  ExecWait '"$NativeSystem\wusa.exe" "$Workspace\shared\$SharedUpdate" /quiet /norestart' $Code
+  ${If} ${Errors}
+    !insertmacro Stop 1603 "Windows non è riuscito ad avviare il programma di installazione di KB956250."
+  ${EndIf}
+  ; Recheck only the loader, keeping the original consent to install 4.6.2.
+  Call ReadSharedVersion
+  Call CheckSharedUpdateResult
+  ${If} $Code == 3010
+    !insertmacro Stop 3010 "Per completare l’installazione di KB956250, Windows richiede un riavvio. Riavvia il server quando è sicuro farlo, quindi riapri lo stesso file di Server Patch Manager."
+  ${ElseIf} $Code != 0
+    !insertmacro Stop 1603 "Il componente condiviso di Windows per .NET non è pronto (KB956250, codice $Code). Controlla il registro di installazione di Windows e gli eventuali riavvii in sospeso."
+  ${EndIf}
+  Delete "$Workspace\dotnet40.exe"
+  RMDir /r "$Workspace\shared"
+FunctionEnd
+
 Function InstallFramework
   ClearErrors
   File /oname=framework.exe "..\artifacts\prerequisites\ndp462.exe"
@@ -116,10 +168,10 @@ Function InstallFramework
   ${EndIf}
   ${If} $Code == 3010
   ${OrIf} $Code == 1641
-    !insertmacro Stop 3010 "Windows richiede un riavvio. Riavvia il server quando è sicuro farlo, quindi riapri Server Patch Manager."
+    !insertmacro Stop 3010 "Per completare l’installazione di .NET Framework, Windows richiede un riavvio. Riavvia il server quando è sicuro farlo, quindi riapri lo stesso file di Server Patch Manager."
   ${EndIf}
   Call ReadFramework
-  ${If} $Runtime != 0
+  ${If} $RequiredComponents != ""
   ${OrIf} $Code != 0
     Call DescribeFrameworkFailure
     !insertmacro Stop 1603 "$FrameworkError"
@@ -141,18 +193,25 @@ Section
 
   ${If} ${RunningX64}
     SetRegView 64
+    ; Sysnative avoids WOW64 redirection for both mscoree.dll and WUSA
+    ; without changing redirection for any other operation.
+    StrCpy $NativeSystem "$WINDIR\Sysnative"
+    StrCpy $Platform "x64"
+  ${Else}
+    StrCpy $NativeSystem "$WINDIR\System32"
+    StrCpy $Platform "x86"
   ${EndIf}
   ReadRegStr $BuildNumber HKLM "SOFTWARE\Microsoft\Windows NT\CurrentVersion" "CurrentBuildNumber"
   Call ReadFramework
   ${If} $Runtime == -1
     !insertmacro Stop 1633 "È necessario Windows Server 2008 SP2, Windows Server 2008 R2 SP1 o una versione successiva."
   ${EndIf}
-  ${If} $Runtime == 462
+  ${If} $RequiredComponents != ""
     ${If} $Arguments == "/S"
       SetErrorLevel 1603
       Quit
     ${EndIf}
-    MessageBox MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION "Per avviare Server Patch Manager è necessario Microsoft .NET Framework 4.6.2.$\r$\n$\r$\nVuoi installarlo ora usando il pacchetto offline incluso? Il componente resterà installato sul server. Il server non verrà riavviato automaticamente." IDYES accepted
+    MessageBox MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION "Per avviare Server Patch Manager occorre installare $RequiredComponents.$\r$\n$\r$\nVuoi procedere ora con i pacchetti Microsoft inclusi? I componenti resteranno installati sul server. Il server non verrà riavviato automaticamente." IDYES accepted
     SetErrorLevel 1602
     Quit
   ${EndIf}
@@ -160,6 +219,9 @@ Section
   accepted:
   ClearErrors
   Call CreateWorkspace
+  ${If} $SharedUpdate != ""
+    Call InstallSharedUpdate
+  ${EndIf}
   ${If} $Runtime == 462
     Call InstallFramework
     Delete "$Workspace\framework.exe"

@@ -23,14 +23,75 @@ ${StrStr}
 !macro Check Build Release ExpectedRuntime
   StrCpy $BuildNumber ${Build}
   StrCpy $FrameworkRelease ${Release}
+  StrCpy $FrameworkMajor 4
   Call SelectPrerequisites
   ${If} $Runtime != ${ExpectedRuntime}
+  ${OrIf} $SharedUpdate != ""
     SetErrorLevel ${Build}
     Quit
   ${EndIf}
 !macroend
 
+!macro CheckLoader Build Platform Major Release ExpectedUpdate ExpectedRuntime
+  StrCpy $BuildNumber ${Build}
+  StrCpy $Platform "${Platform}"
+  StrCpy $FrameworkMajor ${Major}
+  StrCpy $FrameworkRelease ${Release}
+  Call SelectPrerequisites
+  ${StrStr} $1 "$RequiredComponents" "KB956250"
+  ${StrStr} $2 "$RequiredComponents" "4.6.2"
+  ${If} $SharedUpdate != "${ExpectedUpdate}"
+  ${OrIf} $Runtime != ${ExpectedRuntime}
+    SetErrorLevel 1
+    Quit
+  ${EndIf}
+  !if "${ExpectedUpdate}" == ""
+    ${If} $1 != ""
+  !else
+    ${If} $1 == ""
+  !endif
+    SetErrorLevel 2
+    Quit
+  ${EndIf}
+  !if ${ExpectedRuntime} == 462
+    ${If} $2 == ""
+  !else
+    ${If} $2 != ""
+  !endif
+    SetErrorLevel 3
+    Quit
+  ${EndIf}
+!macroend
+
+!macro CheckWusa Result Pending Expected
+  StrCpy $Code ${Result}
+  StrCpy $SharedUpdate "${Pending}"
+  Call CheckSharedUpdateResult
+  ${If} $Code != ${Expected}
+    SetErrorLevel 4
+    Quit
+  ${EndIf}
+!macroend
+
 Section
+  ; A working registry key does not imply a usable native .NET loader.
+  !insertmacro CheckLoader 6002 x86 2 394806 "Windows6.0-KB956250-v6001-x86.msu" 0
+  !insertmacro CheckLoader 6003 x64 0 394806 "Windows6.0-KB956250-v6001-x64.msu" 0
+  !insertmacro CheckLoader 6002 x64 3 0 "Windows6.0-KB956250-v6001-x64.msu" 462
+  !insertmacro CheckLoader 6003 x86 2 0 "Windows6.0-KB956250-v6001-x86.msu" 462
+  !insertmacro CheckLoader 6002 x86 4 0 "" 462
+  !insertmacro CheckLoader 6003 x64 4 394806 "" 0
+  !insertmacro CheckLoader 6001 x86 2 0 "" -1
+  !insertmacro CheckLoader 7601 x64 2 0 "" 462
+  !insertmacro CheckLoader 20348 x64 0 528040 "" 0
+  !insertmacro CheckWusa 0 "" 0
+  !insertmacro CheckWusa 2359302 "" 0
+  !insertmacro CheckWusa 0 "pending" 1603
+  !insertmacro CheckWusa 2359302 "pending" 1603
+  !insertmacro CheckWusa 2359301 "pending" 3010
+  !insertmacro CheckWusa 3010 "" 3010
+  !insertmacro CheckWusa 1641 "pending" 3010
+  !insertmacro CheckWusa -2145124329 "pending" -2145124329
   !insertmacro Check 0 533325 -1
   !insertmacro Check 6001 0 -1
   !insertmacro Check 6002 0 462
