@@ -25,7 +25,7 @@ internal static class OnlineFixture
         return prior;
     }
 
-    private static void AssertDisposable(bool desktop)
+    private static void AssertDisposable(bool desktop, bool legacyVm, string variant)
     {
         Check.True(Environment.OSVersion.Platform == PlatformID.Win32NT &&
             Environment.Is64BitOperatingSystem == Environment.Is64BitProcess, "Native Windows lab required.");
@@ -34,7 +34,18 @@ internal static class OnlineFixture
             "CurrentBuildNumber", "") as string;
         Check.True(new WindowsPrincipal(user).IsInRole(WindowsBuiltInRole.Administrator),
             "Expected an elevated disposable server.");
-        if (desktop)
+        if (legacyVm)
+        {
+            // Explicit opt-in on the dedicated, disposable x86 guest. No preinstalled upgrades.
+            var manufacturer = Registry.GetValue(@"HKEY_LOCAL_MACHINE\HARDWARE\DESCRIPTION\System\BIOS",
+                "SystemManufacturer", "") as string;
+            Check.True(desktop && build is "6002" or "6003" && !Environment.Is64BitOperatingSystem &&
+                manufacturer == "QEMU" && Environment.MachineName.Equals("SPMLAB08", StringComparison.OrdinalIgnoreCase) &&
+                Environment.GetEnvironmentVariable("SPM_DISPOSABLE_DESKTOP") == "qemu-2008-x86" &&
+                variant is "spm.7zip.x86.exe" or "spm.winmerge.x86.exe",
+                "Only the isolated Server 2008 SP2 x86 lab may run this scenario.");
+        }
+        else if (desktop)
         {
             Check.True((build is "20348" or "26100") &&
                 Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true" &&
@@ -72,9 +83,10 @@ internal static class OnlineFixture
     public static void Run(string variant, string mode)
     {
         bool upgradeExisting = mode == "--desktop-upgrade-existing";
-        bool desktop = upgradeExisting || mode == "--desktop-install";
+        bool legacyVm = mode == "--desktop-lab-2008";
+        bool desktop = upgradeExisting || legacyVm || mode == "--desktop-install";
         bool currentOnly = mode == "--online-current";
-        AssertDisposable(desktop);
+        AssertDisposable(desktop, legacyVm, variant);
         if (upgradeExisting)
             Check.Equal("spm.googlechrome.x64.msi", variant, "Only the lab image's Chrome installation may be upgraded");
         AppSession.ConfigureTransport();

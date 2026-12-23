@@ -41,7 +41,8 @@ internal static class Program
             OnlineFixture.Candidates(args[1]);
             return 0;
         }
-        if (args.Length == 2 && args[0] is "--online-fixture" or "--online-current" or "--desktop-install" or "--desktop-upgrade-existing")
+        if (args.Length == 2 && args[0] is "--online-fixture" or "--online-current" or "--desktop-install" or
+            "--desktop-upgrade-existing" or "--desktop-lab-2008")
         {
             try { OnlineFixture.Run(args[1], args[0]); return 0; }
             catch (Exception error) { Console.Error.WriteLine(error); return 1; }
