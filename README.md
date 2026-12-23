@@ -1,6 +1,8 @@
 # Server Patch Manager
 
-[**Scarica l’eseguibile portabile**](https://github.com/LorenzoFerri/server-patch-manager/releases/download/v0.3.0-preview.1/ServerPatchManager-0.3.0-preview.1.exe) · [Guida italiana](docs/setup.md) · [Release e impronta SHA-256](https://github.com/LorenzoFerri/server-patch-manager/releases/tag/v0.3.0-preview.1)
+[**Build di prova per Windows**](https://github.com/LorenzoFerri/server-patch-manager/actions/workflows/build.yml) · [Guida italiana](docs/setup.md) · [Esiti per applicazione](docs/application-tests.md)
+
+**Anteprima 0.3.0-preview.1.** In GitHub Actions apri l’ultima esecuzione riuscita di **Windows build and checks** su `main` e scarica **ServerPatch-lab**. Accedi a GitHub per scaricare lo ZIP ed estrai `ServerPatchManager.exe`. Le release 0.1 e 0.2 seguono la procedura precedente.
 
 **Un solo eseguibile sul server.** Per Windows il programma usa Windows Update o WSUS. Per le applicazioni consulta il [catalogo WinGet](https://github.com/microsoft/winget-pkgs) via Internet, scarica i file dalle origini autorizzate e ne verifica l’impronta SHA-256. Non usa Chocolatey. Non serve installare WinGet né preparare pacchetti su un altro PC.
 
@@ -9,6 +11,12 @@
 3. Verifica le proposte nel **Piano di intervento** prima di autorizzare le modifiche. Usa **Nascondi guida** e **Mostra guida** per comprimere o riaprire le spiegazioni dei comandi.
 
 La versione di prova è priva di firma digitale. Usala prima in una macchina virtuale ripristinabile.
+
+Per una nuova installazione scegli **Applicazioni → Installa applicazione…**, seleziona la variante e premi **Aggiungi al piano**. Controlla la versione prima di autorizzare l’intervento.
+
+**Copertura parziale.** Su Server 2022 e 2025 hanno completato installazione e aggiornamento 8 profili dall’interfaccia e altri 7 dai componenti del programma. Le prove su Server Core 2016 e 2019 hanno confermato rispettivamente 10 e 9 profili su 21. Mancano prove su sistemi reali dal 2008 al 2012 R2. Consulta gli [esiti per applicazione](docs/application-tests.md).
+
+![Schermata Server in italiano con dati di prova](docs/server.png)
 
 ## What the executable does
 
@@ -26,14 +34,15 @@ Server Patch Manager is a Windows Forms desktop application for local maintenanc
 | Windows Server target | Architecture | Validation |
 | --- | --- | --- |
 | 2008 SP2 | x86 or x64 | Simulated. Check [SHA-2 and TLS prerequisites](docs/setup.md). Online rules cover recognized 7-Zip, Everything and WinMerge x86 variants on 32-bit Windows. |
-| 2008 R2 SP1, 2012, 2012 R2, 2016 and 2019 | x64 | Simulated OS profiles. Application availability depends on the installed variant and Windows build. |
-| 2022 and 2025 | x64 | Windows runners exercise the launcher, desktop with test data and read-only integrations. CI exercises both x64 MSI and x86 EXE upgrades of 7-Zip in separate Server Core 2022 containers. |
+| 2008 R2 SP1, 2012 and 2012 R2 | x64 | Simulated OS profiles. Application availability depends on the installed variant and Windows build. |
+| 2016 and 2019 | x64 | [Server Core guests](docs/application-tests.md) exercise online lookup, installation and upgrade. Desktop maintenance remains unverified. |
+| 2022 and 2025 | x64 | The Windows runs exercise the launcher, WinForms controls and native integrations. [Application tests](docs/application-tests.md) cover live WinGet lookup, first installation and upgrades on disposable hosts. |
 
 Maintenance requires a full, non-clustered server with a desktop and at least 10 GiB free on the system drive. The container tests exercise the update adapter in isolation on x64 Windows. Live Windows patch installation and maintenance reboots still need end-to-end testing. Updates for old releases depend on what the configured service and publishers still provide.
 
 The Italian interface uses numeric Windows builds and roles, SIDs, service identifiers, UTC and update revisions for decisions. Product names, publisher licenses and system messages can retain their original language. The guide covers the commands on all seven pages and also follows keyboard focus.
 
-[Product rules](src/Core/Products.cs) check the installation’s identity, scope, version, architecture, format and channel. Only recognized, compatible machine-wide installations are eligible. Unsupported products, ambiguous variants and per-user installs stay visible for review. The app rechecks the exact approved release and SHA-256 before execution, uses local installer arguments and verifies the resulting inventory. Metadata and installer availability depend on GitHub and the publisher. A matching digest alone cannot establish publisher trust. HTTPS access is required for the operator and for SYSTEM when scheduling online updates. VLC uses a fixed VideoLAN mirror at `ftp.fau.de`.
+[Product rules](src/Core/Products.cs) check the installation’s identity, scope, version, architecture, format and channel. Upgrades require a recognized machine-wide installation. Fresh installs require a supported variant, no conflicting registration and a separate approved plan. Unsupported products, ambiguous variants and per-user installs stay visible for review. The app rechecks the exact approved release and SHA-256 before execution, uses local installer arguments and verifies the resulting inventory. Metadata and installer availability depend on GitHub and the publisher. A matching digest alone cannot establish publisher trust. HTTPS access is required for the operator and for SYSTEM when scheduling online updates. VLC uses a fixed VideoLAN mirror at `ftp.fau.de`.
 
 ## Architecture
 
@@ -59,4 +68,4 @@ dotnet build ServerPatch.sln -c Release
 
 On Linux with Mono reference assemblies in `/usr/lib/mono/4.6.2-api`, build the solution and run `mono tests/bin/Release/net462/ServerPatch.Tests.exe it-IT` for offline checks. The application itself runs on Windows.
 
-Set [the project version](Directory.Build.props), update [release notes](.github/release-notes.md) and push a matching tag such as `v0.3.0-preview.1`. After both Windows jobs pass, [GitHub Actions](.github/workflows/build.yml) publishes the tested executable and `SHA256SUMS`. Versions with a suffix are marked as prereleases. Branch pushes and pull requests run the checks without publishing.
+Set [the project version](Directory.Build.props), update [release notes](.github/release-notes.md) and push a matching tag such as `v0.3.0-preview.1`. After the build and desktop checks pass on both Windows versions, [GitHub Actions](.github/workflows/build.yml) publishes the tested executable and `SHA256SUMS`. Versions with a suffix are marked as prereleases. Branch pushes and pull requests run the checks without publishing.
